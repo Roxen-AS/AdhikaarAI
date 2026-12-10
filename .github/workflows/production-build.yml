@@ -75,3 +75,31 @@ jobs:
           curl --fail --silent --show-error "$base/api/healthz" | grep -q '"status":"ok"'
           curl --fail --silent --show-error "$base/api/auth/signup-status" | grep -q '"available":false'
           test "$(curl --silent --show-error -o /dev/null -w '%{http_code}' "$base/api/lawyers")" = 503
+
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: main/artifacts/adhikaar
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24.21.0'
+      - name: Install locked dependencies
+        run: corepack pnpm install --frozen-lockfile --prod=false
+      - name: Build and sync Android assets
+        run: |
+          corepack pnpm run build
+          corepack pnpm exec cap sync android
+      - name: Compile and verify debug APK
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          cd android
+          ./gradlew --no-daemon :app:assembleDebug
+          test -s app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify app/build/outputs/apk/debug/app-debug.apk
