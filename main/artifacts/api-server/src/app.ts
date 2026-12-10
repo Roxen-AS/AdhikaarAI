@@ -5,10 +5,14 @@ declare module "express-session" {
     userId?: number;
     userRole?: string;
     userName?: string;
+    legalAcceptanceVersion?: string;
   }
 }
 
 import express, { type Express } from "express";
+import path from "node:path";
+import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import cors from "cors";
 import pinoHttp from "pino-http";
 import session from "express-session";
@@ -20,6 +24,43 @@ import { logger } from "./lib/logger";
 const PgSession = connectPgSimple(session);
 
 const app: Express = express();
+const isProduction = process.env.NODE_ENV === "production";
+app.disable("x-powered-by");
+app.use((_req, res, next) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  if (isProduction) {
+    res.setHeader("Strict-Transport-Security", "max-age=31536000");
+  }
+  next();
+});
+const sessionSecret = process.env["SESSION_SECRET"];
+const configuredOrigins =
+  (process.env["CORS_ALLOWED_ORIGINS"] ?? (isProduction ? "" : "http://localhost:5173,http://127.0.0.1:5173"))
+    .split(",")
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+const renderOrigin = process.env["RENDER_EXTERNAL_HOSTNAME"]
+  ? `https://${process.env["RENDER_EXTERNAL_HOSTNAME"]}`
+  : null;
+const allowedOrigins = new Set([
+  ...configuredOrigins,
+  ...(renderOrigin ? [renderOrigin] : []),
+  "https://localhost",
+  "capacitor://localhost",
+]);
+
+if (isProduction && !sessionSecret) {
+  throw new Error("SESSION_SECRET must be configured in production.");
+}
+if (isProduction && !renderOrigin && configuredOrigins.length === 0) {
+  throw new Error("CORS_ALLOWED_ORIGINS must be configured in production.");
+}
+
+if (isProduction) {
+  app.set("trust proxy", 1);
+}
 
 app.use(
   pinoHttp({
@@ -40,7 +81,30 @@ app.use(
     },
   }),
 );
-app.use(cors({ credentials: true, origin: true }));
+app.use(cors({
+  credentials: true,
+  exposedHeaders: ["X-Directory-Has-More", "X-Plan-Result-Limit"],
+  origin(origin, callback) {
+    if (!origin || allowedOrigins.has(origin)) {
+      callback(null, true);
+      return;
+    }
+    callback(new Error("Origin is not allowed by CORS."));
+  },
+}));
+app.use((req, res, next) => {
+  if (!isProduction || ["GET", "HEAD", "OPTIONS"].includes(req.method)) {
+    next();
+    return;
+  }
+  const origin = req.get("Origin");
+  if (!origin || !allowedOrigins.has(origin)) {
+    res.status(403).json({ error: "Request origin is not allowed." });
+    return;
+  }
+  next();
+});
+
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
@@ -49,20 +113,46 @@ app.use(
     store: new PgSession({
       pool,
       tableName: "sessions",
-      createTableIfMissing: true,
+      createTableIfMissing: false,
+      pruneSessionInterval: 15 * 60,
     }),
-    secret: process.env["SESSION_SECRET"] ?? "adhikaar-secret",
+    secret: sessionSecret ?? "local-development-only-secret",
     resave: false,
     saveUninitialized: false,
     cookie: {
-      secure: false,
+      secure: isProduction,
       httpOnly: true,
       maxAge: 7 * 24 * 60 * 60 * 1000,
-      sameSite: "lax",
+      sameSite: isProduction ? "none" : "lax",
     },
   }),
 );
 
-app.use("/api", router);
+app.use("/api", (_req, res, next) => {
+  res.setHeader("Cache-Control", "no-store");
+  next();
+}, router);
+
+app.use("/api", (_req, res) => {
+  res.status(404).json({ error: "API route not found" });
+});
+
+if (process.env["SERVE_WEB_APP"] === "true") {
+  const serverDistDir = path.dirname(fileURLToPath(import.meta.url));
+  const webRoot = path.resolve(serverDistDir, "../../adhikaar/dist/public");
+  const indexFile = path.join(webRoot, "index.html");
+  if (!existsSync(indexFile)) {
+    throw new Error("Web build not found. Build @workspace/adhikaar before starting with SERVE_WEB_APP=true.");
+  }
+  app.use(express.static(webRoot, { index: false, maxAge: "1y", immutable: true }));
+  app.get(/.*/, (req, res, next) => {
+    if (req.path === "/api" || req.path.startsWith("/api/")) {
+      next();
+      return;
+    }
+    res.setHeader("Cache-Control", "no-store");
+    res.sendFile("index.html", { root: webRoot }, (err) => { if (err) next(err); });
+  });
+}
 
 export default app;

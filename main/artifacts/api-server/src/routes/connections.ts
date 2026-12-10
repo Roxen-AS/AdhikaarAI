@@ -1,6 +1,8 @@
 import { Router, type IRouter } from "express";
-import { eq, and, or } from "drizzle-orm";
+import { eq, and, or, asc, desc, getTableColumns } from "drizzle-orm";
 import { db, connections, platformMessages, users, lawyerProfiles, callSessions } from "@workspace/db";
+import { enforceRateLimits } from "./rate-limit";
+import { isLawyerDirectoryEnabled, sendLawyerDirectoryUnavailable } from "../lib/lawyer-directory-gate";
 
 const router: IRouter = Router();
 
@@ -34,22 +36,55 @@ function filterMessage(text: string): { content: string; flagged: boolean } {
 }
 
 router.post("/connections", async (req, res): Promise<void> => {
+  if (!isLawyerDirectoryEnabled()) { sendLawyerDirectoryUnavailable(res); return; }
   if (!requireAuth(req, res)) return;
   if (req.session!.userRole !== "citizen") { res.status(403).json({ error: "Only citizens can request connections" }); return; }
 
-  const { lawyerId, note } = req.body;
-  if (!lawyerId) { res.status(400).json({ error: "lawyerId is required" }); return; }
+  const lawyerId = Number(req.body?.lawyerId);
+  const rawNote = req.body?.note;
+  if (!Number.isSafeInteger(lawyerId) || lawyerId <= 0) {
+    res.status(400).json({ error: "Enter a valid lawyer account." });
+    return;
+  }
+  if (rawNote !== undefined && rawNote !== null && typeof rawNote !== "string") {
+    res.status(400).json({ error: "Connection note must be text." });
+    return;
+  }
+  const noteText = typeof rawNote === "string" ? rawNote.trim() : "";
+  if (noteText.length > 1000) {
+    res.status(400).json({ error: "Connection note must be 1,000 characters or fewer." });
+    return;
+  }
+  const { content: note, flagged } = filterMessage(noteText);
 
   try {
-    const [existing] = await db.select({ id: connections.id }).from(connections).where(
-      and(eq(connections.citizenId, req.session!.userId!), eq(connections.lawyerId, Number(lawyerId)))
-    );
-    if (existing) { res.status(409).json({ error: "Connection request already exists" }); return; }
+    const clientIp = req.ip ?? req.socket?.remoteAddress ?? "unknown";
+    if (await enforceRateLimits(req, res, [
+      { scope: "connections:create:user", identifier: String(req.session!.userId), maxAttempts: 10, windowSeconds: 3600 },
+      { scope: "connections:create:ip", identifier: clientIp, maxAttempts: 40, windowSeconds: 3600 },
+    ])) return;
 
-    const [conn] = await db.insert(connections).values({
-      citizenId: req.session!.userId!, lawyerId: Number(lawyerId), status: "pending", note,
-    }).returning();
-    res.status(201).json(conn);
+    const citizenId = req.session!.userId!;
+    const result = await db.transaction(async (tx) => {
+      // Serialize new requests with enrollment decisions on the same profile.
+      const [eligibleLawyer] = await tx.select({ userId: lawyerProfiles.userId }).from(lawyerProfiles).where(
+        and(eq(lawyerProfiles.userId, lawyerId), eq(lawyerProfiles.verified, true))
+      ).for("update");
+      if (!eligibleLawyer) return { kind: "unavailable" as const };
+
+      const [existing] = await tx.select({ id: connections.id }).from(connections).where(
+        and(eq(connections.citizenId, citizenId), eq(connections.lawyerId, lawyerId))
+      );
+      if (existing) return { kind: "duplicate" as const };
+
+      const [connection] = await tx.insert(connections).values({
+        citizenId, lawyerId, status: "pending", note: note || null,
+      }).returning();
+      return { kind: "created" as const, connection };
+    });
+    if (result.kind === "unavailable") { res.status(404).json({ error: "Verified lawyer not found" }); return; }
+    if (result.kind === "duplicate") { res.status(409).json({ error: "Connection request already exists" }); return; }
+    res.status(201).json({ ...result.connection, filtered: flagged });
   } catch (err) {
     req.log.error({ err });
     res.status(500).json({ error: "Internal server error" });
@@ -63,20 +98,23 @@ router.get("/connections", async (req, res): Promise<void> => {
   const role = req.session!.userRole;
 
   try {
-    const myConnections = await db.select().from(connections).where(
-      role === "citizen" ? eq(connections.citizenId, userId) : eq(connections.lawyerId, userId)
-    );
-
-    const enriched = await Promise.all(myConnections.map(async (conn) => {
-      const otherId = role === "citizen" ? conn.lawyerId : conn.citizenId;
-      const [other] = await db.select({ id: users.id, name: users.name }).from(users).where(eq(users.id, otherId));
-      const [profile] = role === "citizen"
-        ? await db.select({ profilePicUrl: lawyerProfiles.profilePicUrl, consultationFee: lawyerProfiles.consultationFee }).from(lawyerProfiles).where(eq(lawyerProfiles.userId, otherId))
-        : [null];
-      return { ...conn, otherUser: other, lawyerProfile: profile };
-    }));
-
-    res.json(enriched);
+    const isCitizen = role === "citizen";
+    const rows = await db.select({
+      ...getTableColumns(connections),
+      otherUser: { id: users.id, name: users.name },
+      lawyerProfile: { userId: lawyerProfiles.userId, profilePicUrl: lawyerProfiles.profilePicUrl, consultationFee: lawyerProfiles.consultationFee },
+    }).from(connections)
+      .innerJoin(users, eq(users.id, isCitizen ? connections.lawyerId : connections.citizenId))
+      .leftJoin(lawyerProfiles, and(eq(lawyerProfiles.userId, users.id), eq(connections.citizenId, userId)))
+      .where(eq(isCitizen ? connections.citizenId : connections.lawyerId, userId))
+      .orderBy(desc(connections.createdAt), desc(connections.id));
+    res.json(rows.map(({ lawyerProfile, ...connection }) => ({
+      ...connection,
+      lawyerProfile: lawyerProfile ? {
+        profilePicUrl: lawyerProfile.profilePicUrl,
+        consultationFee: lawyerProfile.consultationFee,
+      } : null,
+    })));
   } catch (err) {
     req.log.error({ err });
     res.status(500).json({ error: "Internal server error" });
@@ -85,24 +123,29 @@ router.get("/connections", async (req, res): Promise<void> => {
 
 router.put("/connections/:id", async (req, res): Promise<void> => {
   if (!requireAuth(req, res)) return;
+  if (req.session!.userRole !== "lawyer") {
+    res.status(403).json({ error: "Only lawyers can respond to connection requests" });
+    return;
+  }
 
   const id = Number(req.params["id"]);
-  const { status } = req.body;
+  const { status } = req.body ?? {};
 
-  if (!["connected", "declined"].includes(status)) {
+  if (!Number.isSafeInteger(id) || id <= 0 || !["connected", "declined"].includes(status)) {
     res.status(400).json({ error: "Status must be connected or declined" });
     return;
   }
 
   try {
-    const [conn] = await db.select().from(connections).where(eq(connections.id, id));
-    if (!conn) { res.status(404).json({ error: "Connection not found" }); return; }
-
-    if (req.session!.userRole === "lawyer" && conn.lawyerId !== req.session!.userId) {
-      res.status(403).json({ error: "Forbidden" }); return;
+    const owned = and(eq(connections.id, id), eq(connections.lawyerId, req.session!.userId!));
+    const [updated] = await db.update(connections).set({ status })
+      .where(and(owned, eq(connections.status, "pending"))).returning();
+    if (!updated) {
+      const [existing] = await db.select({ id: connections.id }).from(connections).where(owned);
+      if (!existing) { res.status(404).json({ error: "Connection not found" }); return; }
+      res.status(409).json({ error: "This connection request has already been answered." });
+      return;
     }
-
-    const [updated] = await db.update(connections).set({ status }).where(eq(connections.id, id)).returning();
     res.json(updated);
   } catch (err) {
     req.log.error({ err });
@@ -122,7 +165,9 @@ router.get("/connections/:id/messages", async (req, res): Promise<void> => {
       res.status(403).json({ error: "Forbidden" }); return;
     }
 
-    const msgs = await db.select().from(platformMessages).where(eq(platformMessages.connectionId, connId));
+    const msgs = await db.select().from(platformMessages)
+      .where(eq(platformMessages.connectionId, connId))
+      .orderBy(asc(platformMessages.createdAt), asc(platformMessages.id));
     res.json(msgs);
   } catch (err) {
     req.log.error({ err });
@@ -145,8 +190,17 @@ router.post("/connections/:id/messages", async (req, res): Promise<void> => {
       res.status(400).json({ error: "Connection must be active to send messages" }); return;
     }
 
-    const raw = (req.body.content ?? "").trim();
+    const rawValue = req.body?.content;
+    if (typeof rawValue !== "string") { res.status(400).json({ error: "Message must be text." }); return; }
+    const raw = rawValue.trim();
     if (!raw) { res.status(400).json({ error: "Message cannot be empty" }); return; }
+    if (raw.length > 5000) { res.status(400).json({ error: "Message must be 5,000 characters or fewer." }); return; }
+
+    const clientIp = req.ip ?? req.socket?.remoteAddress ?? "unknown";
+    if (await enforceRateLimits(req, res, [
+      { scope: "connections:message:user", identifier: String(userId), maxAttempts: 30, windowSeconds: 300 },
+      { scope: "connections:message:ip", identifier: clientIp, maxAttempts: 120, windowSeconds: 300 },
+    ])) return;
 
     const { content, flagged } = filterMessage(raw);
 
@@ -163,29 +217,7 @@ router.post("/connections/:id/messages", async (req, res): Promise<void> => {
 
 router.post("/connections/:id/calls", async (req, res): Promise<void> => {
   if (!requireAuth(req, res)) return;
-
-  const connId = Number(req.params["id"]);
-  const userId = req.session!.userId!;
-  const { type = "audio" } = req.body;
-
-  try {
-    const [conn] = await db.select().from(connections).where(eq(connections.id, connId));
-    if (!conn || (conn.citizenId !== userId && conn.lawyerId !== userId)) {
-      res.status(403).json({ error: "Forbidden" }); return;
-    }
-    if (conn.status !== "connected") {
-      res.status(400).json({ error: "Connection must be active to make calls" }); return;
-    }
-
-    const [call] = await db.insert(callSessions).values({
-      connectionId: connId, callerId: userId, type, status: "initiated",
-    }).returning();
-
-    res.status(201).json(call);
-  } catch (err) {
-    req.log.error({ err });
-    res.status(500).json({ error: "Internal server error" });
-  }
+  res.status(503).json({ error: "Audio and video calls are not available yet." });
 });
 
 router.put("/calls/:id", async (req, res): Promise<void> => {
@@ -193,17 +225,35 @@ router.put("/calls/:id", async (req, res): Promise<void> => {
 
   const id = Number(req.params["id"]);
   const { status } = req.body;
+  const userId = req.session!.userId!;
+
+  if (!Number.isSafeInteger(id) || id <= 0) {
+    res.status(400).json({ error: "Invalid call id" });
+    return;
+  }
+  if (status !== "ended") {
+    res.status(400).json({ error: "Only ending a call is supported" });
+    return;
+  }
 
   try {
+    const [call] = await db.select().from(callSessions).where(eq(callSessions.id, id));
+    if (!call) { res.status(404).json({ error: "Call not found" }); return; }
+
+    const [conn] = await db.select().from(connections).where(eq(connections.id, call.connectionId));
+    if (!conn || (conn.citizenId !== userId && conn.lawyerId !== userId)) {
+      res.status(403).json({ error: "Forbidden" }); return;
+    }
+
     const [updated] = await db.update(callSessions)
       .set({
-        status,
-        ...(status === "ended" && { endedAt: new Date() }),
+        status: "ended",
+        endedAt: new Date(),
       })
       .where(eq(callSessions.id, id))
       .returning();
 
-    res.json(updated);
+    res.json(updated ?? call);
   } catch (err) {
     req.log.error({ err });
     res.status(500).json({ error: "Internal server error" });

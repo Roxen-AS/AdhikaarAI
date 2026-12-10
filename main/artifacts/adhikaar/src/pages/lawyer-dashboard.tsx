@@ -1,9 +1,9 @@
 import { useState, useEffect, useRef } from "react";
 import { useLocation } from "wouter";
 import {
-  User, Briefcase, MessageSquare, Phone, Video, LogOut,
+  User, Briefcase, MessageSquare, LogOut,
   Plus, Trash2, Check, X, Loader2, Upload, Star, TrendingUp, Scale,
-  ChevronRight, ArrowLeft, Send
+  ChevronRight, ArrowLeft, Send, Crown
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -13,8 +13,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Badge } from "@/components/ui/badge";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { useToast } from "@/hooks/use-toast";
+import { useConnectionMessages } from "@/hooks/use-connection-messages";
+import { useConnections } from "@/hooks/use-connections";
 import { useAuth } from "@/contexts/AuthContext";
-import CallOverlay from "@/components/CallOverlay";
 import logoPath from "@assets/AdikaarAI_Logo_1775754358123.png";
 
 const PRACTICE_AREAS = [
@@ -34,11 +35,6 @@ const INDIAN_STATES = [
 
 type Tab = "profile" | "cases" | "connections" | "messages";
 
-interface Connection {
-  id: number; citizenId: number; lawyerId: number; status: string; note?: string; createdAt: string;
-  otherUser: { id: number; name: string };
-}
-interface PlatformMessage { id: number; connectionId: number; senderId: number; content: string; createdAt: string; flagged: boolean; }
 interface LawyerCase { id: number; title: string; court?: string; year?: number; outcome: string; description?: string; }
 
 export default function LawyerDashboard() {
@@ -48,22 +44,47 @@ export default function LawyerDashboard() {
 
   const [tab, setTab] = useState<Tab>("profile");
   const [profile, setProfile] = useState<any>({});
+  const [submittingVerification, setSubmittingVerification] = useState(false);
   const [cases, setCases] = useState<LawyerCase[]>([]);
-  const [connections, setConnections] = useState<Connection[]>([]);
-  const [selectedConn, setSelectedConn] = useState<Connection | null>(null);
-  const [messages, setMessages] = useState<PlatformMessage[]>([]);
-  const [msgInput, setMsgInput] = useState("");
+  const connectionList = useConnections(user?.id);
+  const connections = connectionList.data ?? [];
+  const [selectedConnectionId, setSelectedConnectionId] = useState<number | null>(null);
+  const selectedConn = connections.find(conn => conn.id === selectedConnectionId && conn.status === "connected");
+  const { messages, msgInput, setMsgInput, sendMessage, sendingMessage, messageHistoryLoading, messageHistoryError, retryMessages, viewportRef, onViewportScroll } =
+    useConnectionMessages(user?.id, selectedConn?.id, tab === "messages" && selectedConn?.status === "connected");
   const [saving, setSaving] = useState(false);
-  const [callState, setCallState] = useState<{ open: boolean; type: "audio" | "video"; sessionId?: number } | null>(null);
   const [newCase, setNewCase] = useState({ title: "", court: "", year: "", outcome: "win", description: "" });
   const [uploadingPic, setUploadingPic] = useState(false);
+  const [draftPhotoPath, setDraftPhotoPath] = useState<string>();
+  const [photoPreview, setPhotoPreview] = useState<{ path: string; url: string } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const msgEndRef = useRef<HTMLDivElement>(null);
+  const photoPath = typeof profile.profilePicUrl === "string" ? profile.profilePicUrl : undefined;
+  const photoUrl = photoPreview?.path === photoPath ? photoPreview?.url : undefined;
+
+  useEffect(() => {
+    if (!photoPath?.startsWith("/api/storage/objects/uploads/")) return;
+    const controller = new AbortController();
+    let previewUrl: string | undefined;
+    void (async () => {
+      try {
+        const response = await fetch(photoPath, { credentials: "include", signal: controller.signal });
+        if (!response.ok) return;
+        const image = await response.blob();
+        if (controller.signal.aborted || !["image/jpeg", "image/png", "image/webp"].includes(image.type)) return;
+        previewUrl = URL.createObjectURL(image);
+        setPhotoPreview({ path: photoPath, url: previewUrl });
+      } catch {
+        // Keep the initials visible if the photo cannot be retrieved.
+      }
+    })();
+    return () => {
+      controller.abort();
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+    };
+  }, [photoPath]);
 
   useEffect(() => { if (!user) setLocation("/auth"); }, [user]);
-  useEffect(() => { fetchProfile(); fetchCases(); fetchConnections(); }, []);
-  useEffect(() => { if (selectedConn) fetchMessages(selectedConn.id); }, [selectedConn]);
-  useEffect(() => { msgEndRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages]);
+  useEffect(() => { fetchProfile(); fetchCases(); }, []);
 
   const fetchProfile = async () => {
     const r = await fetch("/api/lawyer/profile", { credentials: "include" });
@@ -73,25 +94,40 @@ export default function LawyerDashboard() {
     const r = await fetch("/api/lawyer/cases", { credentials: "include" });
     if (r.ok) setCases(await r.json());
   };
-  const fetchConnections = async () => {
-    const r = await fetch("/api/connections", { credentials: "include" });
-    if (r.ok) setConnections(await r.json());
-  };
-  const fetchMessages = async (connId: number) => {
-    const r = await fetch(`/api/connections/${connId}/messages`, { credentials: "include" });
-    if (r.ok) setMessages(await r.json());
-  };
 
   const saveProfile = async () => {
     setSaving(true);
-    const r = await fetch("/api/lawyer/profile", {
-      method: "PUT", credentials: "include",
+    try {
+      const r = await fetch("/api/lawyer/profile", {
+        method: "PUT", credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...profile, profilePicUrl: draftPhotoPath, practiceAreas: profile.practiceAreas ?? [] }),
+      });
+      if (!r.ok) throw new Error("Profile could not be saved");
+      const saved = await r.json();
+      setProfile((current: any) => ({ ...current, profilePicUrl: saved.profilePicUrl }));
+      setDraftPhotoPath(undefined);
+      toast({ title: "Profile saved" });
+    } catch {
+      toast({ title: "Error saving profile", variant: "destructive" });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const submitVerification = async () => {
+    setSubmittingVerification(true);
+    const response = await fetch("/api/verification/lawyer/submit", {
+      method: "POST", credentials: "include",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...profile, practiceAreas: profile.practiceAreas ?? [] }),
+      body: JSON.stringify({ barId: profile.barId, barCouncil: profile.barCouncil }),
     });
-    setSaving(false);
-    if (r.ok) toast({ title: "Profile saved" });
-    else toast({ title: "Error saving profile", variant: "destructive" });
+    const data = await response.json().catch(() => ({}));
+    setSubmittingVerification(false);
+    if (response.ok) {
+      setProfile((current: any) => ({ ...current, verificationStatus: data.status, verificationSubmittedAt: data.submittedAt, verified: false }));
+      toast({ title: "Verification submitted", description: "Your enrollment details are pending review." });
+    } else toast({ title: "Could not submit", description: data.error, variant: "destructive" });
   };
 
   const handlePicUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -99,14 +135,15 @@ export default function LawyerDashboard() {
     if (!file) return;
     setUploadingPic(true);
     try {
-      const urlRes = await fetch("/api/storage/uploads/request-url", {
+      const upload = await fetch("/api/storage/uploads/profile-image", {
         method: "POST", credentials: "include",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: file.name, size: file.size, contentType: file.type }),
+        headers: { "Content-Type": file.type },
+        body: file,
       });
-      const { uploadURL, objectPath } = await urlRes.json();
-      await fetch(uploadURL, { method: "PUT", headers: { "Content-Type": file.type }, body: file });
-      const serveUrl = `/api/storage/objects${objectPath}`;
+      if (!upload.ok) throw new Error("Profile photo upload failed");
+      const { objectPath } = await upload.json();
+      const serveUrl = `/api/storage${objectPath}`;
+      setDraftPhotoPath(serveUrl);
       setProfile((p: any) => ({ ...p, profilePicUrl: serveUrl }));
       toast({ title: "Photo uploaded" });
     } catch {
@@ -133,39 +170,23 @@ export default function LawyerDashboard() {
   };
 
   const respondConnection = async (id: number, status: "connected" | "declined") => {
-    const r = await fetch(`/api/connections/${id}`, {
-      method: "PUT", credentials: "include",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ status }),
-    });
-    if (r.ok) fetchConnections();
-  };
-
-  const sendMessage = async () => {
-    if (!msgInput.trim() || !selectedConn) return;
-    const r = await fetch(`/api/connections/${selectedConn.id}/messages`, {
-      method: "POST", credentials: "include",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ content: msgInput }),
-    });
-    if (r.ok) {
-      const msg = await r.json();
-      setMessages(p => [...p, msg]);
-      setMsgInput("");
-      if (msg.filtered) toast({ title: "Message filtered", description: "Contact information was removed per platform policy." });
+    try {
+      const r = await fetch(`/api/connections/${id}`, {
+        method: "PUT", credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status }),
+      });
+      if (r.ok || r.status === 409) void connectionList.refetch();
+      if (r.status === 409) {
+        toast({ title: "Request already answered", variant: "destructive" });
+      } else if (!r.ok) {
+        throw new Error("Connection could not be updated.");
+      }
+    } catch {
+      toast({ title: "Could not update request", variant: "destructive" });
     }
   };
 
-  const startCall = async (type: "audio" | "video") => {
-    if (!selectedConn) return;
-    const r = await fetch(`/api/connections/${selectedConn.id}/calls`, {
-      method: "POST", credentials: "include",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ type }),
-    });
-    const data = r.ok ? await r.json() : {};
-    setCallState({ open: true, type, sessionId: data.id });
-  };
 
   const togglePracticeArea = (area: string) => {
     const current: string[] = profile.practiceAreas ?? [];
@@ -179,6 +200,12 @@ export default function LawyerDashboard() {
   const losses = cases.filter(c => c.outcome === "loss").length;
   const pending = connections.filter(c => c.status === "pending");
   const active = connections.filter(c => c.status === "connected");
+  const connectionListStatus = (
+    <>
+      {connectionList.isPending && <p role="status" className="text-sm text-muted-foreground">Loading connections…</p>}
+      {connectionList.isError && <Button variant="link" disabled={connectionList.isFetching} onClick={() => void connectionList.refetch()}>Couldn’t refresh connections. Retry</Button>}
+    </>
+  );
 
   const TABS: { id: Tab; label: string; icon: any; badge?: number }[] = [
     { id: "profile", label: "Profile", icon: User },
@@ -189,16 +216,6 @@ export default function LawyerDashboard() {
 
   return (
     <div className="flex flex-col h-[100dvh] bg-background text-foreground overflow-hidden">
-      {callState?.open && selectedConn && (
-        <CallOverlay
-          recipientName={selectedConn.otherUser.name}
-          type={callState.type}
-          connectionId={selectedConn.id}
-          callSessionId={callState.sessionId}
-          onEnd={() => setCallState(null)}
-        />
-      )}
-
       {/* Header */}
       <header className="flex-none h-16 border-b border-border flex items-center justify-between px-4 lg:px-8 bg-card/50">
         <div className="flex items-center gap-3">
@@ -206,11 +223,20 @@ export default function LawyerDashboard() {
           <span className="text-xs text-muted-foreground border-l border-border pl-3">Lawyer Dashboard</span>
         </div>
         <div className="flex items-center gap-3">
+          <Button variant="outline" size="sm" onClick={() => setLocation("/plans")} className="gap-2 text-xs">
+            <Crown className="h-3.5 w-3.5 text-primary" /> Plans &amp; Usage
+          </Button>
+          <Button variant="ghost" size="sm" onClick={() => setLocation("/account")} className="text-xs">
+            Account &amp; privacy
+          </Button>
           <div className="text-right hidden sm:block">
             <p className="text-sm font-semibold">{user?.name}</p>
             <p className="text-xs text-muted-foreground">{user?.email}</p>
           </div>
-          <Button variant="ghost" size="icon" onClick={async () => { await logout(); setLocation("/auth"); }} title="Logout">
+          <Button variant="ghost" size="icon" onClick={async () => {
+            if (await logout()) setLocation("/auth");
+            else toast({ description: "Sign-out could not be confirmed. Try again.", variant: "destructive" });
+          }} title="Logout">
             <LogOut className="h-4 w-4 text-muted-foreground" />
           </Button>
         </div>
@@ -220,8 +246,8 @@ export default function LawyerDashboard() {
         {/* Sidebar */}
         <aside className="hidden lg:flex flex-col w-56 border-r border-border bg-card flex-none">
           <div className="p-4 border-b border-border">
-            {profile.profilePicUrl ? (
-              <img src={profile.profilePicUrl} className="h-14 w-14 rounded-full object-cover border-2 border-primary/30 mx-auto" alt="Profile" />
+            {photoUrl ? (
+              <img src={photoUrl} className="h-14 w-14 rounded-full object-cover border-2 border-primary/30 mx-auto" alt="Profile" />
             ) : (
               <div className="h-14 w-14 rounded-full bg-primary/20 flex items-center justify-center text-2xl font-bold text-primary mx-auto">
                 {user?.name?.charAt(0).toUpperCase()}
@@ -275,15 +301,29 @@ export default function LawyerDashboard() {
                 <div className="space-y-6">
                   <div className="flex items-center justify-between">
                     <h2 className="text-xl font-bold">My Profile</h2>
-                    <Button onClick={saveProfile} disabled={saving} className="bg-primary text-primary-foreground hover:bg-primary/90">
+                    <Button onClick={saveProfile} disabled={saving || uploadingPic} className="bg-primary text-primary-foreground hover:bg-primary/90">
                       {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : "Save Changes"}
                     </Button>
                   </div>
 
+                  <div className="bg-card border border-border rounded-xl p-4 space-y-3">
+                    <div className="flex items-center justify-between gap-3">
+                      <div>
+                        <p className="font-semibold">Bar Council enrollment review</p>
+                        <p className="text-sm text-muted-foreground">Status: {profile.verificationStatus === "verified" ? "Enrollment reviewed" : profile.verificationStatus === "pending" ? "Under review" : profile.verificationStatus === "needs_changes" ? "Changes requested" : profile.verificationStatus === "revoked" ? "Approval revoked" : profile.verificationStatus ?? "Not submitted"}</p>
+                      </div>
+                      <Button variant="outline" onClick={submitVerification} disabled={submittingVerification || profile.verificationStatus === "pending" || profile.verificationStatus === "verified"}>
+                        {submittingVerification ? <Loader2 className="h-4 w-4 animate-spin" /> : "Submit for review"}
+                      </Button>
+                    </div>
+                    <p className="text-xs text-muted-foreground">Enter your State Bar Council and enrollment ID below. These details are sent to Adhikaar.AI for manual review by authorized platform reviewers and are not shown on your public profile. Your profile appears in the verified directory only after approval. Do not enter Aadhaar details here.</p>
+                    {profile.verificationNote && <p className="text-sm text-amber-400">Review note: {profile.verificationNote}</p>}
+                  </div>
+
                   {/* Profile picture */}
                   <div className="bg-card border border-border rounded-xl p-4 flex items-center gap-4">
-                    {profile.profilePicUrl ? (
-                      <img src={profile.profilePicUrl} className="h-20 w-20 rounded-full object-cover border-2 border-border" alt="Profile" />
+                    {photoUrl ? (
+                      <img src={photoUrl} className="h-20 w-20 rounded-full object-cover border-2 border-border" alt="Profile" />
                     ) : (
                       <div className="h-20 w-20 rounded-full bg-primary/10 border-2 border-border flex items-center justify-center text-3xl font-bold text-primary">
                         {user?.name?.charAt(0)}
@@ -293,7 +333,7 @@ export default function LawyerDashboard() {
                       <p className="font-semibold">{user?.name}</p>
                       <p className="text-sm text-muted-foreground mb-2">{user?.email}</p>
                       <input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={handlePicUpload} />
-                      <Button size="sm" variant="outline" className="gap-2" onClick={() => fileInputRef.current?.click()} disabled={uploadingPic}>
+                      <Button size="sm" variant="outline" className="gap-2" onClick={() => fileInputRef.current?.click()} disabled={uploadingPic || saving}>
                         {uploadingPic ? <Loader2 className="h-3 w-3 animate-spin" /> : <Upload className="h-3 w-3" />}
                         {uploadingPic ? "Uploading..." : "Upload Photo"}
                       </Button>
@@ -365,8 +405,9 @@ export default function LawyerDashboard() {
 
                   <div className="bg-card border border-border rounded-xl p-4 space-y-3">
                     <h3 className="font-semibold text-sm">Add a Case</h3>
+                    <p className="text-xs leading-5 text-muted-foreground">Case records are private to your dashboard and are not shown to citizens. These outcomes are self-reported and are not verified by Adhikaar.AI. Use generic labels only; do not enter client or party names, case numbers, confidential facts, or privileged information.</p>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <Input placeholder="Case title *" value={newCase.title} onChange={e => setNewCase(p => ({ ...p, title: e.target.value }))} className="bg-input border-border" />
+                      <Input placeholder="Generic case label *" value={newCase.title} onChange={e => setNewCase(p => ({ ...p, title: e.target.value }))} className="bg-input border-border" />
                       <Select value={newCase.outcome} onValueChange={v => setNewCase(p => ({ ...p, outcome: v }))}>
                         <SelectTrigger className="bg-input border-border"><SelectValue /></SelectTrigger>
                         <SelectContent>
@@ -411,6 +452,7 @@ export default function LawyerDashboard() {
               {tab === "connections" && (
                 <div className="space-y-6">
                   <h2 className="text-xl font-bold">Client Connections</h2>
+                  {connectionListStatus}
 
                   {pending.length > 0 && (
                     <div className="space-y-2">
@@ -432,9 +474,10 @@ export default function LawyerDashboard() {
 
                   <div className="space-y-2">
                     <h3 className="text-sm font-semibold text-muted-foreground uppercase tracking-wider">Active Clients ({active.length})</h3>
-                    {active.length === 0 ? <p className="text-muted-foreground text-sm py-4">No active clients yet.</p> : active.map(conn => (
+                    {connectionList.isSuccess && active.length === 0 && <p className="text-muted-foreground text-sm py-4">No active clients yet.</p>}
+                    {active.map(conn => (
                       <button key={conn.id} className="w-full flex items-center justify-between p-4 bg-card border border-border rounded-xl hover:border-primary/30 transition-colors text-left"
-                        onClick={() => { setSelectedConn(conn); setTab("messages"); }}>
+                        onClick={() => { setSelectedConnectionId(conn.id); setTab("messages"); }}>
                         <div className="flex items-center gap-3">
                           <div className="h-10 w-10 rounded-full bg-primary/15 flex items-center justify-center text-primary font-bold">{conn.otherUser.name.charAt(0)}</div>
                           <p className="font-semibold">{conn.otherUser.name}</p>
@@ -450,11 +493,12 @@ export default function LawyerDashboard() {
               {tab === "messages" && (
                 <div className="flex flex-col h-full" style={{ height: "calc(100vh - 9rem)" }}>
                   <h2 className="text-xl font-bold mb-4">Messages</h2>
+                  {connectionListStatus}
                   {!selectedConn ? (
                     <div className="space-y-2">
-                      {active.length === 0 ? <p className="text-muted-foreground text-sm py-8 text-center">No active connections to message.</p>
-                        : active.map(conn => (
-                          <button key={conn.id} className="w-full flex items-center justify-between p-4 bg-card border border-border rounded-xl hover:border-primary/30 transition-colors text-left" onClick={() => setSelectedConn(conn)}>
+                      {connectionList.isSuccess && active.length === 0 && <p className="text-muted-foreground text-sm py-8 text-center">No active connections to message.</p>}
+                      {active.map(conn => (
+                          <button key={conn.id} className="w-full flex items-center justify-between p-4 bg-card border border-border rounded-xl hover:border-primary/30 transition-colors text-left" onClick={() => setSelectedConnectionId(conn.id)}>
                             <div className="flex items-center gap-3">
                               <div className="h-10 w-10 rounded-full bg-primary/15 flex items-center justify-center text-primary font-bold">{conn.otherUser.name.charAt(0)}</div>
                               <p className="font-semibold">{conn.otherUser.name}</p>
@@ -467,17 +511,16 @@ export default function LawyerDashboard() {
                     <div className="flex flex-col flex-1 overflow-hidden border border-border rounded-xl bg-card">
                       <div className="flex items-center justify-between p-3 border-b border-border">
                         <div className="flex items-center gap-2">
-                          <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => setSelectedConn(null)}><ArrowLeft className="h-4 w-4" /></Button>
+                          <Button variant="ghost" size="icon" className="h-7 w-7" aria-label="Back to connections" onClick={() => setSelectedConnectionId(null)}><ArrowLeft className="h-4 w-4" /></Button>
                           <span className="font-semibold">{selectedConn.otherUser.name}</span>
                         </div>
-                        <div className="flex gap-1">
-                          <Button size="icon" variant="ghost" className="h-8 w-8 text-primary hover:bg-primary/10" onClick={() => startCall("audio")}><Phone className="h-4 w-4" /></Button>
-                          <Button size="icon" variant="ghost" className="h-8 w-8 text-primary hover:bg-primary/10" onClick={() => startCall("video")}><Video className="h-4 w-4" /></Button>
-                        </div>
+                        <span className="text-xs text-muted-foreground">Calls unavailable</span>
                       </div>
-                      <ScrollArea className="flex-1 p-4">
+                      <ScrollArea className="flex-1 p-4" viewportRef={viewportRef} onViewportScroll={onViewportScroll}>
                         <div className="space-y-3">
-                          {messages.length === 0 && <p className="text-muted-foreground text-sm text-center py-8">No messages yet. Start the conversation.</p>}
+                          {!messageHistoryLoading && !messageHistoryError && messages.length === 0 && <p className="text-muted-foreground text-sm text-center py-8">No messages yet. Start the conversation.</p>}
+                          {messageHistoryLoading && <p role="status" className="text-sm text-muted-foreground text-center py-8">Loading messages…</p>}
+                          {messageHistoryError && <Button variant="link" onClick={retryMessages}>Couldn’t load messages. Retry</Button>}
                           {messages.map(msg => (
                             <div key={msg.id} className={`flex ${msg.senderId === user?.id ? "justify-end" : "justify-start"}`}>
                               <div className={`max-w-[75%] px-4 py-2.5 rounded-2xl text-sm ${msg.senderId === user?.id ? "bg-primary text-primary-foreground rounded-tr-sm" : "bg-secondary text-secondary-foreground rounded-tl-sm"}`}>
@@ -486,13 +529,12 @@ export default function LawyerDashboard() {
                               </div>
                             </div>
                           ))}
-                          <div ref={msgEndRef} />
                         </div>
                       </ScrollArea>
                       <div className="p-3 border-t border-border flex gap-2">
                         <Input value={msgInput} onChange={e => setMsgInput(e.target.value)} onKeyDown={e => e.key === "Enter" && !e.shiftKey && sendMessage()}
                           placeholder="Type a message..." className="bg-input border-border flex-1" />
-                        <Button size="icon" className="bg-primary text-primary-foreground" onClick={sendMessage}><Send className="h-4 w-4" /></Button>
+                        <Button size="icon" className="bg-primary text-primary-foreground" onClick={sendMessage} disabled={sendingMessage || !msgInput.trim()} aria-label="Send message"><Send className="h-4 w-4" /></Button>
                       </div>
                     </div>
                   )}

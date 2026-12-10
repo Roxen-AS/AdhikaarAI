@@ -1,0 +1,38 @@
+name: Production build
+
+on:
+  pull_request:
+  push:
+    branches: [main, 'codex/launch-readiness']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: main
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24.21.0'
+      - name: Install locked dependencies
+        run: corepack pnpm install --frozen-lockfile --prod=false
+      - name: Check TypeScript
+        run: |
+          corepack pnpm run typecheck:libs
+          corepack pnpm -r --filter './artifacts/**' --filter './scripts' --if-present run typecheck
+      - name: Build web app and API
+        env:
+          NODE_ENV: production
+        run: |
+          corepack pnpm --filter @workspace/adhikaar build
+          corepack pnpm --filter @workspace/api-server build
+          test -f artifacts/adhikaar/dist/public/index.html
+          test -f artifacts/api-server/dist/index.mjs

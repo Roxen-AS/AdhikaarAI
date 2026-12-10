@@ -1,11 +1,13 @@
-import { useState } from "react";
-import { useLocation } from "wouter";
+import { useEffect, useState } from "react";
+import { useLocation, useSearch } from "wouter";
 import { Scale, Eye, EyeOff, Loader2, User, Briefcase } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Checkbox } from "@/components/ui/checkbox";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/contexts/AuthContext";
+import { LEGAL_DOCUMENT_VERSIONS } from "@workspace/api-zod";
 import logoPath from "@assets/AdikaarAI_Logo_1775754358123.png";
 
 type Tab = "login" | "signup";
@@ -19,20 +21,62 @@ export default function AuthPage() {
   const [password, setPassword] = useState("");
   const [showPass, setShowPass] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [forgotPassword, setForgotPassword] = useState(false);
+  const search = useSearch();
+  const [resendMode, setResendMode] = useState(() => new URLSearchParams(search).get("action") === "resend-verification");
+  const [notice, setNotice] = useState("");
+  const [verificationEmail, setVerificationEmail] = useState("");
+  const [acceptedTerms, setAcceptedTerms] = useState(false);
+  const [acknowledgedPrivacyNotice, setAcknowledgedPrivacyNotice] = useState(false);
+  const [legalAcceptanceRequired, setLegalAcceptanceRequired] = useState(false);
+  const [signupAvailable, setSignupAvailable] = useState(false);
+  const [inviteOnly, setInviteOnly] = useState(false);
+  const [invitationCode, setInvitationCode] = useState("");
+  const [signupStatusMessage, setSignupStatusMessage] = useState("Checking account setup…");
   const { login } = useAuth();
   const [, setLocation] = useLocation();
   const { toast } = useToast();
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/auth/signup-status", { credentials: "include" })
+      .then(async (response) => {
+        if (!response.ok) throw new Error("Signup availability is unavailable");
+        return response.json() as Promise<{ available: boolean; message: string | null; inviteOnly?: boolean }>;
+      })
+      .then((data) => {
+        if (!active) return;
+        setSignupAvailable(data.available === true);
+        setInviteOnly(data.inviteOnly === true);
+        setSignupStatusMessage(data.available ? "" : (data.message ?? "Account creation is temporarily unavailable."));
+      })
+      .catch(() => {
+        if (!active) return;
+        setSignupAvailable(false);
+        setSignupStatusMessage("We could not confirm that account creation is available. Please try again later.");
+      });
+    return () => { active = false; };
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
     try {
+      const legalAcceptance = {
+        acceptedTerms,
+        acknowledgedPrivacyNotice,
+        termsVersion: LEGAL_DOCUMENT_VERSIONS.terms,
+        privacyNoticeVersion: LEGAL_DOCUMENT_VERSIONS.privacyNotice,
+      };
       const body =
-        tab === "signup"
-          ? { name, email, password, role }
-          : { email, password };
+        forgotPassword || resendMode
+          ? { email }
+          : tab === "signup"
+          ? { name, email, password, role, ...(inviteOnly ? { invitationCode } : {}), ...legalAcceptance }
+          : { email, password, ...(legalAcceptanceRequired ? legalAcceptance : {}) };
 
-      const res = await fetch(`/api/auth/${tab}`, {
+      const endpoint = resendMode ? "/api/auth/email/resend-verification" : forgotPassword ? "/api/auth/password-reset/request" : `/api/auth/${tab}`;
+      const res = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
@@ -40,15 +84,74 @@ export default function AuthPage() {
       });
 
       const data = await res.json();
+      if (resendMode) {
+        setNotice(res.ok ? (data.message ?? "If verification is needed, a new email has been sent.") : (data.error ?? "Could not resend the verification email."));
+        return;
+      }
+      if (forgotPassword) {
+        if (res.ok) setNotice(data.message ?? "If an account exists, password reset instructions have been sent.");
+        else setNotice(data.error ?? "Password recovery is unavailable right now.");
+        return;
+      }
       if (!res.ok) {
+        if (data.legalDocumentVersionConflict) {
+          setAcceptedTerms(false);
+          setAcknowledgedPrivacyNotice(false);
+          setNotice(data.error);
+          return;
+        }
+        if (data.signupPaused) {
+          setSignupAvailable(false);
+          setSignupStatusMessage(data.error ?? "Account creation is temporarily unavailable.");
+          return;
+        }
+        if (data.legalAcceptanceRequired) {
+          setLegalAcceptanceRequired(true);
+          setNotice(data.error ?? "Review the current Terms and Privacy Notice to continue.");
+          return;
+        }
+        if (data.emailVerificationRequired) {
+          setVerificationEmail(email.trim());
+          setNotice(data.error ?? "Verify your email address before signing in.");
+          setPassword("");
+          setTab("login");
+          return;
+        }
         toast({ title: "Error", description: data.error, variant: "destructive" });
         return;
       }
 
+      if (data.emailVerificationRequired) {
+        setVerificationEmail(email.trim());
+        setNotice("We sent a verification link to your email. Open it to finish creating your account, then sign in.");
+        setPassword("");
+        setName("");
+        setTab("login");
+        return;
+      }
+
       login(data);
-      setLocation(data.role === "lawyer" ? "/lawyer/dashboard" : "/");
+      setLocation(data.isPlatformAdmin ? "/admin/verifications" : data.role === "lawyer" ? "/lawyer/dashboard" : "/");
     } catch {
       toast({ title: "Error", description: "Something went wrong. Try again.", variant: "destructive" });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const resendVerification = async () => {
+    if (!verificationEmail || loading) return;
+    setLoading(true);
+    try {
+      const response = await fetch("/api/auth/email/resend-verification", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: verificationEmail }),
+      });
+      const data = await response.json().catch(() => ({}));
+      setNotice(response.ok ? (data.message ?? "If verification is needed, a new email has been sent.") : (data.error ?? "Could not resend the verification email."));
+    } catch {
+      setNotice("Could not reach the service. Please try again.");
     } finally {
       setLoading(false);
     }
@@ -65,7 +168,7 @@ export default function AuthPage() {
 
         <div className="bg-card border border-border rounded-2xl shadow-xl overflow-hidden">
           {/* Tabs */}
-          <div className="flex border-b border-border">
+          {!forgotPassword && !resendMode && <div className="flex border-b border-border">
             {(["login", "signup"] as Tab[]).map((t) => (
               <button
                 key={t}
@@ -74,16 +177,18 @@ export default function AuthPage() {
                     ? "text-primary border-b-2 border-primary bg-primary/5"
                     : "text-muted-foreground hover:text-foreground"
                 }`}
-                onClick={() => setTab(t)}
+                onClick={() => { setTab(t); setNotice(""); setVerificationEmail(""); setAcceptedTerms(false); setAcknowledgedPrivacyNotice(false); setLegalAcceptanceRequired(false); }}
               >
                 {t === "login" ? "Sign In" : "Create Account"}
               </button>
             ))}
-          </div>
+          </div>}
 
           <form onSubmit={handleSubmit} className="p-6 space-y-4">
+            {resendMode && <div className="space-y-1"><h2 className="text-lg font-semibold">Request a new verification email</h2><p className="text-sm text-muted-foreground">Enter the email address you used to create your account.</p></div>}
+            {forgotPassword && <div className="space-y-1"><h2 className="text-lg font-semibold">Forgot your password?</h2><p className="text-sm text-muted-foreground">Enter your account email and we’ll send a reset link if an account exists.</p></div>}
             {/* Role selector — signup only */}
-            {tab === "signup" && (
+            {!forgotPassword && tab === "signup" && (
               <div className="space-y-2">
                 <Label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">I am a</Label>
                 <div className="grid grid-cols-2 gap-3">
@@ -109,7 +214,18 @@ export default function AuthPage() {
               </div>
             )}
 
-            {tab === "signup" && (
+            {!forgotPassword && tab === "signup" && !signupAvailable && (
+              <p role="status" className="rounded-lg border border-border bg-background/60 p-3 text-sm text-muted-foreground">{signupStatusMessage}</p>
+            )}
+            {!forgotPassword && !resendMode && tab === "signup" && signupAvailable && inviteOnly && (
+              <div className="space-y-1.5">
+                <Label htmlFor="invitation-code">Pilot invitation code</Label>
+                <Input id="invitation-code" type="password" value={invitationCode} onChange={(event) => setInvitationCode(event.target.value)} autoComplete="off" maxLength={32} required />
+                <p className="text-sm text-muted-foreground">Use the email address and code from your invitation.</p>
+              </div>
+            )}
+
+            {!forgotPassword && tab === "signup" && (
               <div className="space-y-1.5">
                 <Label htmlFor="name" className="text-sm font-medium">Full Name</Label>
                 <Input
@@ -136,7 +252,7 @@ export default function AuthPage() {
               />
             </div>
 
-            <div className="space-y-1.5">
+            {!forgotPassword && !resendMode && <div className="space-y-1.5">
               <Label htmlFor="password" className="text-sm font-medium">Password</Label>
               <div className="relative">
                 <Input
@@ -156,37 +272,60 @@ export default function AuthPage() {
                   {showPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                 </button>
               </div>
-            </div>
+            </div>}
+
+            {notice && <div className="rounded-lg border border-border bg-background/60 p-3 text-sm text-muted-foreground" role="status">{notice}{verificationEmail && <Button type="button" variant="link" className="mt-1 h-auto p-0 text-primary" onClick={resendVerification} disabled={loading}>Resend verification email</Button>}</div>}
+
+            {!forgotPassword && !resendMode && (tab === "signup" || legalAcceptanceRequired) && (
+              <div className="space-y-3 rounded-lg border border-border bg-background/40 p-3">
+                <div className="flex items-start gap-3 text-sm leading-5">
+                  <Checkbox id="accept-terms" checked={acceptedTerms} onCheckedChange={(checked) => setAcceptedTerms(checked === true)} className="mt-0.5" />
+                  <Label htmlFor="accept-terms" className="cursor-pointer font-normal">I agree to the <a href="/terms" target="_blank" rel="noreferrer" className="text-primary underline">Terms of Service</a> (version {LEGAL_DOCUMENT_VERSIONS.terms}).</Label>
+                </div>
+                <div className="flex items-start gap-3 text-sm leading-5">
+                  <Checkbox id="acknowledge-privacy" checked={acknowledgedPrivacyNotice} onCheckedChange={(checked) => setAcknowledgedPrivacyNotice(checked === true)} className="mt-0.5" />
+                  <Label htmlFor="acknowledge-privacy" className="cursor-pointer font-normal">I have read the <a href="/privacy" target="_blank" rel="noreferrer" className="text-primary underline">Privacy Notice</a> (version {LEGAL_DOCUMENT_VERSIONS.privacyNotice}).</Label>
+                </div>
+              </div>
+            )}
 
             <Button
               type="submit"
               className="w-full bg-primary text-primary-foreground hover:bg-primary/90 h-11 font-semibold mt-2"
-              disabled={loading}
+              disabled={loading || (!forgotPassword && !resendMode && ((tab === "signup" && !signupAvailable) || ((tab === "signup" || legalAcceptanceRequired) && (!acceptedTerms || !acknowledgedPrivacyNotice))))}
             >
               {loading ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
+              ) : resendMode ? (
+                "Send verification email"
+              ) : forgotPassword ? (
+                "Send reset link"
               ) : tab === "login" ? (
                 "Sign In"
+              ) : !signupAvailable ? (
+                "Sign-up unavailable"
               ) : (
                 `Create ${role === "lawyer" ? "Lawyer" : "Citizen"} Account`
               )}
             </Button>
 
-            <p className="text-center text-xs text-muted-foreground pt-1">
+            {resendMode ? <p className="text-center text-xs"><button type="button" className="text-primary hover:underline" onClick={() => { setResendMode(false); setNotice(""); setLocation("/auth", { replace: true }); }}>Back to sign in</button></p> : forgotPassword ? <p className="text-center text-xs text-muted-foreground pt-1"><button type="button" className="text-primary hover:underline font-medium" onClick={() => { setForgotPassword(false); setNotice(""); setAcceptedTerms(false); setAcknowledgedPrivacyNotice(false); setLegalAcceptanceRequired(false); }}>Back to sign in</button></p> : tab === "login" ? <p className="text-right text-xs"><button type="button" className="text-primary hover:underline" onClick={() => { setForgotPassword(true); setNotice(""); setVerificationEmail(""); setAcceptedTerms(false); setAcknowledgedPrivacyNotice(false); setLegalAcceptanceRequired(false); }}>Forgot password?</button></p> : null}
+
+            {!forgotPassword && !resendMode && <p className="text-center text-xs text-muted-foreground pt-1">
               {tab === "login" ? "Don't have an account? " : "Already have an account? "}
               <button
                 type="button"
                 className="text-primary hover:underline font-medium"
-                onClick={() => setTab(tab === "login" ? "signup" : "login")}
+                onClick={() => { setTab(tab === "login" ? "signup" : "login"); setNotice(""); setVerificationEmail(""); }}
               >
                 {tab === "login" ? "Sign up" : "Sign in"}
               </button>
-            </p>
+            </p>}
           </form>
         </div>
 
         <p className="text-center text-xs text-muted-foreground/50 mt-6">
-          By continuing you agree to Adhikaar.AI's Terms of Service and Privacy Policy.
+          Need help? <a href="/support" className="text-primary hover:underline">Support &amp; Contact</a>
         </p>
       </div>
     </div>

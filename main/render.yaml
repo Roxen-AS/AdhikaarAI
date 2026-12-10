@@ -1,0 +1,79 @@
+services:
+  - type: web
+    name: adhikaar-ai
+    runtime: node
+    plan: free
+    rootDir: main
+    buildCommand: >-
+      corepack pnpm install --frozen-lockfile --prod=false
+      && corepack pnpm --filter @workspace/adhikaar build
+      && corepack pnpm --filter @workspace/api-server build
+    startCommand: node --enable-source-maps artifacts/api-server/dist/index.mjs
+    healthCheckPath: /api/healthz
+    envVars:
+      - key: SKIP_INSTALL_DEPS
+        value: "true"
+      - key: NODE_ENV
+        value: production
+      - key: SERVE_WEB_APP
+        value: "true"
+      - key: NODE_VERSION
+        value: "24.21.0"
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: RATE_LIMIT_HMAC_SECRET
+        generateValue: true
+      - key: DATABASE_URL
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: AUTH_EMAIL_FROM
+        sync: false
+      - key: AUTH_PUBLIC_URL
+        sync: false
+      - key: SUPPORT_INBOX_EMAIL
+        sync: false
+      - key: LEGAL_DOCUMENTS_FINALIZED
+        value: "false"
+      - key: PUBLIC_SIGNUP_ENABLED
+        value: "false"
+      - key: VITE_LEGAL_OPERATOR_NAME
+        sync: false
+      - key: VITE_LEGAL_REGISTERED_ADDRESS
+        sync: false
+      - key: VITE_LEGAL_SUPPORT_EMAIL
+        sync: false
+      - key: VITE_LEGAL_SUPPORT_PHONE
+        sync: false
+      - key: VITE_LEGAL_GRIEVANCE_OFFICER
+        sync: false
+      - key: VITE_LEGAL_GRIEVANCE_EMAIL
+        sync: false
+      - key: VITE_LEGAL_GRIEVANCE_PHONE
+        sync: false
+      - key: VITE_LEGAL_PRIVACY_EMAIL
+        sync: false
+      - key: LAWYER_DIRECTORY_ENABLED
+        value: "false"
+      - key: AI_INTEGRATIONS_OPENAI_BASE_URL
+        sync: false
+      - key: AI_INTEGRATIONS_OPENAI_API_KEY
+        sync: false
+      - key: AI_PROVIDER_PRIVACY_REVIEWED
+        value: "false"
+      - key: AI_FALLBACK_PRIVACY_REVIEWED
+        value: "false"
+      - key: OBJECT_STORAGE_PROVIDER
+        value: s3
+      - key: S3_ENDPOINT
+        sync: false
+      - key: S3_REGION
+        value: auto
+      - key: S3_ACCESS_KEY_ID
+        sync: false
+      - key: S3_SECRET_ACCESS_KEY
+        sync: false
+      - key: PRIVATE_OBJECT_DIR
+        value: /adhikaar-assets/private
+      - key: PUBLIC_OBJECT_SEARCH_PATHS
+        value: /adhikaar-assets/public

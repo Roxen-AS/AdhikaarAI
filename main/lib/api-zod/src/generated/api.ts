@@ -57,6 +57,14 @@ export const GetOpenaiConversationResponse = zod.object({
       conversationId: zod.number(),
       role: zod.string(),
       content: zod.string(),
+      sources: zod.array(zod.object({
+        id: zod.number(),
+        title: zod.string(),
+        citation: zod.string(),
+        officialUrl: zod.string(),
+        section: zod.string().nullable(),
+        sourceAsOf: zod.string().nullable(),
+      })).default([]),
       createdAt: zod.coerce.date(),
     }),
   ),
@@ -81,6 +89,14 @@ export const ListOpenaiMessagesResponseItem = zod.object({
   conversationId: zod.number(),
   role: zod.string(),
   content: zod.string(),
+  sources: zod.array(zod.object({
+    id: zod.number(),
+    title: zod.string(),
+    citation: zod.string(),
+    officialUrl: zod.string(),
+    section: zod.string().nullable(),
+    sourceAsOf: zod.string().nullable(),
+  })).default([]),
   createdAt: zod.coerce.date(),
 });
 export const ListOpenaiMessagesResponse = zod.array(

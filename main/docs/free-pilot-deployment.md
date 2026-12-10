@@ -1,0 +1,63 @@
+# Free pilot deployment
+
+The repository includes a Render Blueprint at `render.yaml`. It builds the existing Adhikaar.AI UI and API into one service, so browser sessions stay same-origin. It uses the existing Neon PostgreSQL database and the S3-compatible object-storage adapter.
+
+The Blueprint runs a frozen install with the pnpm version pinned in `package.json`. It keeps build-time dependencies available while the service environment uses `NODE_ENV=production`, then starts the compiled API with Node. Confirm the first deploy on Render from the intended Git branch before sharing the pilot URL.
+
+## Create the pilot
+
+1. Create an R2 bucket named `adhikaar-assets` and an S3 API token scoped to that bucket. [Object storage setup](./object-storage.md)
+2. Connect the GitHub repository to Render and set the Blueprint Path to `main/render.yaml`. The service root in that file is `main`, which is where the workspace lockfile and package manifests live. [Render Blueprint setup](https://render.com/docs/infrastructure-as-code)
+3. Enter the required secret values in Render when prompted:
+   - `DATABASE_URL`: the Neon connection string.
+   - `RESEND_API_KEY`, `AUTH_EMAIL_FROM`, and `AUTH_PUBLIC_URL`: a Resend API key, sender address on a verified sending domain, and the public HTTPS app URL. Production signup is disabled until email verification is configured. Resend's free onboarding sender is for testing; verify a domain before sending to real users.
+   - `SUPPORT_INBOX_EMAIL`: an actively monitored mailbox. The production in-app support endpoint remains disabled until this is set; the staff queue is at `/admin/support`.
+   - `LEGAL_DOCUMENTS_FINALIZED`: leave as `false` while the legal pages contain placeholders or draft language. Set to `true` only after replacing operator/contact details and having Indian counsel review the live Terms and Privacy Notice. The API rejects production signup while this is false.
+   - `AI_INTEGRATIONS_OPENAI_BASE_URL` and `AI_INTEGRATIONS_OPENAI_API_KEY`: an OpenAI-compatible provider endpoint and key supported by the current server integration.
+   - `AI_PROVIDER_PRIVACY_REVIEWED`: leave as `false` until the selected provider and any proxy/subprocessors have documented prompt retention, model-training use, processing region, deletion controls, and contractual terms. Set to `true` only after the public privacy notice accurately names the provider and its handling. Production AI requests are rejected before storage or forwarding while this is false.
+   - `S3_ENDPOINT`, `S3_ACCESS_KEY_ID`, and `S3_SECRET_ACCESS_KEY`: R2 endpoint and token credentials.
+4. Deploy and verify both the website root and `/api/healthz`. The health endpoint checks that every table and column referenced by the current Drizzle schema exists in the active PostgreSQL schema. It returns `503` and logs the missing table/column names if the deployed database is behind. This is read-only and does not run migrations.
+5. If you attach a custom domain, add its exact HTTPS origin to `CORS_ALLOWED_ORIGINS`. The Render hostname and Capacitor origins are allowed by the application automatically.
+6. Before building native store packages, set `VITE_API_BASE_URL` to the deployed HTTPS service URL and run the mobile sync steps in [mobile-release.md](./mobile-release.md).
+
+Review [data-retention-operations.md](./data-retention-operations.md) before onboarding users. It records the app's token, rate-limit and session expiry cleanup and the provider retention settings that still need confirmation.
+
+## Verify the staging release
+
+The Blueprint starts with public signup closed. After the legal, support, and verification email settings are ready, generate one random code for each tester on a trusted machine:
+
+```sh
+node -e 'const c = require("node:crypto"); const code = c.randomBytes(24).toString("base64url"); console.log(code); console.log(c.createHash("sha256").update(code).digest("hex"));'
+```
+
+Set the server-only `PILOT_SIGNUP_INVITES` variable to comma-separated `email=hash` entries using the second line of each command result. Send each tester their code (the first line) and the signup URL privately. Account creation redeems the code once. If email delivery fails, the tester can resend verification. Remove the entry after registration or when withdrawing an invitation. Issue a new code for a tester who needs to register again after deleting their account. Rotate any codes distributed before the redemption migration because those earlier uses were not recorded. Set `PUBLIC_SIGNUP_ENABLED=true` when opening registration to everyone.
+
+Use a separate Neon database and synthetic accounts for this check. Open `/` and load `/auth` directly to verify that the API serves the web app and its assets. Confirm `/api/healthz` returns HTTP 200 after applying migrations. While legal documents are still in draft, confirm `/api/auth/signup-status` reports `available: false` and a valid signup attempt returns HTTP 503 without creating an account.
+
+With a synthetic, email-verified staging account, sign in over HTTPS and confirm that the session cookie has `Secure` and `HttpOnly`. Check that the account starts on the Free plan, paid upgrades are unavailable, and the disabled lawyer directory, Aadhaar verification, and wallet top-ups return HTTP 503. Once staging has finalized legal details and a verified email sender, test delivery, verification, and password reset with a test mailbox before inviting pilot users.
+
+## Public operator and contact details
+
+Set the public legal contact fields at build time for both web and native bundles. Use `VITE_LEGAL_OPERATOR_NAME`, `VITE_LEGAL_REGISTERED_ADDRESS`, `VITE_LEGAL_SUPPORT_EMAIL`, `VITE_LEGAL_SUPPORT_PHONE`, `VITE_LEGAL_GRIEVANCE_OFFICER`, `VITE_LEGAL_GRIEVANCE_EMAIL`, `VITE_LEGAL_GRIEVANCE_PHONE`, and `VITE_LEGAL_PRIVACY_EMAIL`. These values are visible in the built app. Rebuild after changing them and confirm the published pages display the intended details before enabling signup.
+
+## Optional AI fallback
+
+Set `AI_INTEGRATIONS_OPENAI_MODEL` if the primary provider uses a model ID other than the default. To use the Adhikaar model as fallback, first serve it behind an authenticated HTTPS endpoint compatible with streaming OpenAI Chat Completions. Configure `AI_FALLBACK_BASE_URL`, `AI_FALLBACK_API_KEY`, and `AI_FALLBACK_MODEL` in the service environment. Enable `AI_FALLBACK_PRIVACY_REVIEWED=true` after reviewing that endpoint and including it in the Privacy Notice. The main production AI privacy flag also applies. When fallback is configured the primary attempt gets up to 35 seconds, with 60 seconds total across both attempts.
+
+## Database migrations
+
+The initial SQL migration and Drizzle metadata live in [`lib/db/migrations`](../lib/db/migrations). For a fresh staging database, set `DATABASE_URL` securely to the empty database, run `pnpm --filter @workspace/db migration:apply` from the repository root, then verify `/api/healthz` after deploying the matching API build. The database role used to run migrations needs permission to create the application tables and migration history.
+
+For schema changes, run `pnpm --filter @workspace/db migration:generate --name <change-name>`. Review and commit the SQL and generated metadata together. Generation works offline. Apply reviewed migrations as a deliberate release step before promoting the matching app build.
+
+Run `pnpm --filter @workspace/db migration:status` with the intended `DATABASE_URL` to list pending migrations. `migration:apply` runs the same read-only check automatically and stops before applying SQL if it detects untracked public tables or differing migration history. Coordinate migration runs so only one operator applies them to a given database at a time. After applying, confirm the records match this checkout and check the API health endpoint for schema readiness.
+
+The baseline creates the application tables from scratch. An existing Neon database created with schema push needs a separate adoption step. Take a recoverable backup or branch, compare the existing schema with the baseline, and reconcile differences on that branch before recording migration history. The readiness check detects missing tables and columns. A successful health check alone does not establish that indexes, constraints, backfills, or migration history match. Rotate the previously shared database credential before deployment.
+
+Use [legal-source-review.md](./legal-source-review.md) to ingest and review source material. The admin review screen is at `/admin/legal-sources`; it requires a deliberately applied schema and a platform administrator with reviewed lawyer enrollment to activate material.
+
+## What the free pilot tier means
+
+Render's current free web services spin down after 15 minutes without traffic, take about a minute to wake, and share a 750-hour monthly allowance per workspace. Their local filesystem is ephemeral. Adhikaar.AI keeps its durable database in Neon and object files in R2, but the cold start still makes this suitable for a demo or a small, non-urgent pilot—not a reliable public launch or urgent legal service. Review [Render's current free-plan limits](https://render.com/docs/free) before onboarding users, and move to an always-on paid service before relying on the app for time-sensitive legal matters.
+
+This Blueprint does not make unfinished product features live. Aadhaar verification, automated lawyer credential verification, payments, verified legal-source coverage, published operator/contact details, and counsel-reviewed privacy/terms still need completion before a public launch. The public lawyer directory and new connection requests are disabled in production until counsel completes the review described in [lawyer-directory-review.md](./lawyer-directory-review.md); set `LAWYER_DIRECTORY_ENABLED=true` only after that review and the required moderation workflow are ready. Review [identity-verification.md](./identity-verification.md) before selecting an Aadhaar flow; the current citizen verification endpoint is intentionally unavailable and does not collect Aadhaar data. Review [payment-launch.md](./payment-launch.md) before wiring Razorpay; web subscriptions and native store billing have different requirements, and prices/provider credentials are not configured.
