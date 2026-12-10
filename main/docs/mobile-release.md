@@ -6,7 +6,7 @@ The Android and iOS folders wrap the existing React application with Capacitor. 
 
 1. Set `VITE_API_BASE_URL` to the HTTPS origin of the deployed API (for example, `https://api.example.in`). Do not put database credentials or provider secrets in any `VITE_*` variable; Vite embeds these values in the public app bundle.
 2. From `artifacts/adhikaar` run `pnpm run mobile:sync` to build the web UI, configure the iOS API hostname, and copy the assets into both native projects. Use `pnpm run mobile:sync:android` to validate the API origin and sync Android alone.
-3. Run `pnpm run mobile:android` on a machine with Android Studio and the Android SDK installed, or `pnpm run mobile:ios` on macOS with Xcode and CocoaPods installed.
+3. Run `pnpm run mobile:android` on a machine with Android Studio and the Android SDK installed, or `pnpm run mobile:ios` on macOS with Xcode 26 or later. The iOS project resolves Capacitor through Swift Package Manager. [Capacitor 8 requirements](https://capacitorjs.com/docs/updating/8-0)
 
 The API allows the native origins `https://localhost` (Capacitor Android) and `capacitor://localhost` (Capacitor iOS). Production session cookies are secure and use `SameSite=None`. The native app sends credentials with every app API request, including profile photo uploads. Keep `SESSION_SECRET` stable across API restarts and use HTTPS in production.
 
