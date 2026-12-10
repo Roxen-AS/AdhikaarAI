@@ -12,6 +12,19 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: adhikaar_ci
+          POSTGRES_PASSWORD: local-ci-only
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     defaults:
       run:
         working-directory: main
@@ -36,3 +49,29 @@ jobs:
           corepack pnpm --filter @workspace/api-server build
           test -f artifacts/adhikaar/dist/public/index.html
           test -f artifacts/api-server/dist/index.mjs
+      - name: Smoke test production startup and migrations
+        shell: bash
+        env:
+          DATABASE_URL: postgresql://postgres:local-ci-only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/adhikaar_ci
+          NODE_ENV: production
+          PORT: '39184'
+          SERVE_WEB_APP: 'true'
+          SESSION_SECRET: local-ci-only
+          RENDER_EXTERNAL_HOSTNAME: pilot.invalid
+          LEGAL_DOCUMENTS_FINALIZED: 'false'
+          PUBLIC_SIGNUP_ENABLED: 'false'
+          LAWYER_DIRECTORY_ENABLED: 'false'
+        run: |
+          node --enable-source-maps artifacts/api-server/dist/index.mjs > smoke-server.log 2>&1 &
+          server_pid=$!
+          trap 'result=$?; kill "$server_pid" 2>/dev/null || true; if [[ "$result" -ne 0 ]]; then cat smoke-server.log; fi' EXIT
+          base="http://127.0.0.1:$PORT"
+          curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 "$base/" > smoke-home.html
+          grep -q 'Adhikaar' smoke-home.html
+          curl --fail --silent --show-error "$base/auth" | cmp smoke-home.html -
+          test "$(curl --silent --show-error -o /dev/null -w '%{http_code}' "$base/api/healthz")" = 503
+          corepack pnpm --filter @workspace/db migration:apply
+          corepack pnpm --filter @workspace/db migration:apply
+          curl --fail --silent --show-error "$base/api/healthz" | grep -q '"status":"ok"'
+          curl --fail --silent --show-error "$base/api/auth/signup-status" | grep -q '"available":false'
+          test "$(curl --silent --show-error -o /dev/null -w '%{http_code}' "$base/api/lawyers")" = 503
