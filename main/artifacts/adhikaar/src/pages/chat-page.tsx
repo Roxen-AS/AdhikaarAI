@@ -356,9 +356,6 @@ export default function ChatPage() {
         }
         createdNewConversation = true;
         setCurrentConversationId(newConv.id);
-        queryClient.invalidateQueries({
-          queryKey: getListOpenaiConversationsQueryKey(),
-        });
       }
 
       const response = await fetch(
@@ -465,9 +462,8 @@ export default function ChatPage() {
         throw new Error("The response ended before receipt was confirmed.");
       }
 
-      queryClient.invalidateQueries({
-        queryKey: getGetOpenaiConversationQueryKey(activeConvId),
-      });
+      void queryClient.invalidateQueries({ queryKey: getListOpenaiConversationsQueryKey() });
+      void queryClient.invalidateQueries({ queryKey: getGetOpenaiConversationQueryKey(activeConvId) });
     } catch (error) {
       if (activeRequest.current !== request) return;
       const noSourceMatch = error instanceof Error && error.name === "SourceMatchError";
@@ -499,6 +495,7 @@ export default function ChatPage() {
         setCurrentConversationId(null);
         queryClient.invalidateQueries({ queryKey: getListOpenaiConversationsQueryKey() });
       } else if (activeConvId !== null) {
+        void queryClient.invalidateQueries({ queryKey: getListOpenaiConversationsQueryKey() });
         void queryClient.invalidateQueries({ queryKey: getGetOpenaiConversationQueryKey(activeConvId) });
       }
     } finally {

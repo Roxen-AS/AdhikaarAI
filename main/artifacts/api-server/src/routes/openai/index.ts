@@ -1,5 +1,5 @@
 import { Router, type IRouter } from "express";
-import { and, eq, asc, desc, gt, inArray, isNotNull, lte, sql } from "drizzle-orm";
+import { and, eq, asc, desc, exists, gt, inArray, isNotNull, lte, sql } from "drizzle-orm";
 import { aiRequestReservations, db, conversations, lawyerProfiles, legalSources, messages, monthlyUsage, users, type Message } from "@workspace/db";
 import { currentReviewedSourceIds, hasReviewedLegalMaterial, retrieveLegalSources } from "./sources";
 import { legalSourceReviewCutoff } from "../../lib/legal-source-freshness";
@@ -201,7 +201,10 @@ router.get("/openai/conversations", async (req, res): Promise<void> => {
   const allConversations = await db
     .select()
     .from(conversations)
-    .where(eq(conversations.userId, userId))
+    .where(and(
+      eq(conversations.userId, userId),
+      exists(db.select({ id: messages.id }).from(messages).where(eq(messages.conversationId, conversations.id))),
+    ))
     .orderBy(asc(conversations.createdAt));
   res.json(allConversations);
 });
