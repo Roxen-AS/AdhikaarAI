@@ -11,6 +11,10 @@ on:
   push:
     branches: [main]
 
+concurrency:
+  group: production-build-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
@@ -158,3 +162,13 @@ jobs:
             -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/adhikaar-ios" \
             CODE_SIGNING_ALLOWED=NO build
           test -f "$RUNNER_TEMP/adhikaar-ios/Build/Products/Debug-iphonesimulator/App.app/public/index.html"
+      - name: Verify iPhone release archive
+        run: |
+          archive="$RUNNER_TEMP/Adhikaar.xcarchive"
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/adhikaar-ios" \
+            -archivePath "$archive" CODE_SIGNING_ALLOWED=NO archive
+          app="$archive/Products/Applications/App.app"
+          test -s "$app/App"
+          test -s "$app/public/index.html"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")" = com.roxenas.adhikaarai
