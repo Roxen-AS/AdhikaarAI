@@ -59,6 +59,7 @@ export default function LawyerDashboard() {
   const [draftPhotoPath, setDraftPhotoPath] = useState<string>();
   const [photoPreview, setPhotoPreview] = useState<{ path: string; url: string } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const enrollmentReviewRef = useRef<HTMLDivElement>(null);
   const photoPath = typeof profile.profilePicUrl === "string" ? profile.profilePicUrl : undefined;
   const photoUrl = photoPreview?.path === photoPath ? photoPreview?.url : undefined;
 
@@ -86,6 +87,12 @@ export default function LawyerDashboard() {
 
   useEffect(() => { if (!user) setLocation("/auth"); }, [user]);
   useEffect(() => { fetchProfile(); fetchCases(); }, []);
+
+  useEffect(() => {
+    if (window.location.hash !== "#enrollment-review") return;
+    enrollmentReviewRef.current?.scrollIntoView({ block: "start" });
+    enrollmentReviewRef.current?.focus({ preventScroll: true });
+  }, []);
 
   const fetchProfile = async () => {
     const r = await fetch("/api/lawyer/profile", { credentials: "include" });
@@ -345,7 +352,7 @@ export default function LawyerDashboard() {
                     </Button>
                   </div>
 
-                  <div className="bg-card border border-border rounded-xl p-4 space-y-3">
+                  <div id="enrollment-review" ref={enrollmentReviewRef} tabIndex={-1} aria-label="Bar Council enrollment review" className="bg-card border border-border rounded-xl p-4 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
                         <p className="font-semibold">Bar Council enrollment review</p>

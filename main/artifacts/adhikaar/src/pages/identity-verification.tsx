@@ -1,10 +1,19 @@
 import { useEffect, useState } from "react";
-import { useLocation } from "wouter";
+import { Link, useLocation } from "wouter";
 import { ArrowLeft, ShieldCheck, ShieldAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/contexts/AuthContext";
 
-type Verification = { role: string; status: string; available?: boolean };
+type Verification = { role: string; status: string; available?: boolean; note?: string | null };
+
+const lawyerReviewStatus: Record<string, string> = {
+  unverified: "Not submitted",
+  pending: "Under review",
+  needs_changes: "Changes requested",
+  rejected: "Not approved",
+  revoked: "Approval revoked",
+  verified: "Enrollment reviewed",
+};
 
 export default function IdentityVerificationPage() {
   const { user } = useAuth();
@@ -34,7 +43,7 @@ export default function IdentityVerificationPage() {
       ? "unavailable"
       : !isLawyer && !verification?.available
         ? "not available"
-        : status.replaceAll("_", " ");
+        : isLawyer ? lawyerReviewStatus[status] ?? status : status.replaceAll("_", " ");
   return (
     <main className="min-h-screen bg-background text-foreground p-4 sm:p-8">
       <div className="max-w-2xl mx-auto space-y-6">
@@ -51,7 +60,17 @@ export default function IdentityVerificationPage() {
           </div>
           {loadError && <p role="alert" className="text-sm text-destructive">We couldn’t load your verification status. Try refreshing this page.</p>}
           {isLawyer ? (
-            <p className="text-sm text-muted-foreground">Lawyer enrollment checks are handled from your profile in the lawyer dashboard.</p>
+            <>
+              <p className="text-sm text-muted-foreground">
+                {status === "pending" ? "Your enrollment details are with a reviewer. You can check for a decision from your lawyer profile."
+                  : status === "verified" ? "Your Bar Council enrollment has been reviewed."
+                  : "Open your lawyer profile to submit or update your State Bar Council and enrollment ID."}
+              </p>
+              {verification?.note && <p className="text-sm text-amber-400">Review note: {verification.note}</p>}
+              <Button asChild variant="outline">
+                <Link href="/lawyer/dashboard#enrollment-review">Open enrollment review</Link>
+              </Button>
+            </>
           ) : (
             <>
               <p className="text-sm leading-6 text-muted-foreground">Aadhaar verification is not available yet. We have not enabled an authorized UIDAI verification route. Adhikaar.AI will not ask you to type your Aadhaar number or OTP into this site. You can continue using the service without Aadhaar verification.</p>
