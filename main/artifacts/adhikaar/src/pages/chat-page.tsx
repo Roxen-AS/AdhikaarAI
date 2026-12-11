@@ -113,6 +113,13 @@ const DEMO_SCENARIOS = [
   },
 ];
 
+const LEGAL_QUESTIONS = [
+  { category: "Police complaints", title: "Police FIR refusal", desc: "What the statute says about reporting a cognizable offence.", query: "What does Section 173(4) BNSS say about what I can do if the police refuse to record my complaint?" },
+  { category: "Arrest", title: "Arrest without a warrant", desc: "When the statute calls for a notice to appear.", query: "When does Section 35 BNSS require police to issue a notice to appear?" },
+  { category: "Bail", title: "Anticipatory bail", desc: "A plain-language overview of the statutory provision.", query: "What does Section 482 BNSS say about applying for anticipatory bail?" },
+  { category: "Criminal law", title: "Cheating under the BNS", desc: "An overview of the statutory elements of cheating.", query: "What does Section 318 BNS say about cheating?" },
+];
+
 const LANGUAGES = [
   { code: "en", label: "English" },
   { code: "hi", label: "हिंदी" },
@@ -864,12 +871,12 @@ export default function ChatPage() {
                   </p>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 w-full max-w-2xl">
-                    {DEMO_SCENARIOS.map((scenario, i) => (
+                    {(localDemoEnabled ? DEMO_SCENARIOS : LEGAL_QUESTIONS).map((scenario, i) => (
                       <button
                         key={i}
                         className="text-left p-4 rounded-xl border border-border bg-card/60 hover:bg-card hover:border-primary/50 transition-all shadow-sm hover:shadow-md text-foreground group flex flex-col justify-between"
                         disabled={chatPaused}
-                        onClick={() => handleSendMessage(scenario.query)}
+                        onClick={() => localDemoEnabled ? void handleSendMessage(scenario.query) : setInputValue(scenario.query)}
                         data-testid={`button-suggested-${i}`}
                       >
                         <div>
@@ -887,7 +894,7 @@ export default function ChatPage() {
                           </div>
                         </div>
                         <div className="mt-3 flex items-center gap-1 text-xs text-primary font-medium group-hover:translate-x-1 transition-transform">
-                          <span>Launch Scenario</span>
+                          <span>{localDemoEnabled ? "Launch Scenario" : "Use this question"}</span>
                           <span>&rarr;</span>
                         </div>
                       </button>

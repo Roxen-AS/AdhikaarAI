@@ -55,6 +55,19 @@ function legalSearchQuery(question: string): string {
   ).trim();
 }
 
+function explicitStatuteSections(question: string): { title: string; section: string }[] {
+  const titles = {
+    BNSS: "Bharatiya Nagarik Suraksha Sanhita",
+    BNS: "Bharatiya Nyaya Sanhita",
+  };
+  return [...question.matchAll(/\bsections?\s+(\d{1,3}[a-z]?)(?:\s*\(\w+\))*\s+(?:of\s+(?:the\s+)?)?(BNSS|BNS)\b/gi)]
+    .map(([, section, act]) => ({
+      title: titles[act.toUpperCase() as keyof typeof titles],
+      section: section.toUpperCase(),
+    }))
+    .slice(0, 5);
+}
+
 /** Return only reviewed, active material whose metadata and full chunk text still match its approval digest. */
 export async function retrieveLegalSources(query: string): Promise<RetrievedLegalSource[]> {
   const searchQuery = legalSearchQuery(query);
@@ -64,18 +77,25 @@ export async function retrieveLegalSources(query: string): Promise<RetrievedLega
     await client.query("begin isolation level repeatable read read only");
     const now = new Date();
     const candidates = await client.query<CandidateRow>(
-      `with matched as (
-         select
-           ls.id as source_id,
-           lsc.id as chunk_id,
-           ts_rank(
-             to_tsvector('simple', coalesce(lsc.heading, '') || ' ' || coalesce(lsc.section, '') || ' ' || lsc.content),
-             websearch_to_tsquery('simple', $1)
-           ) as relevance
+      `with requested as (
+         select title, section from jsonb_to_recordset($4::jsonb) as request(title text, section text)
+       ),
+       eligible_chunks as (
+         select ls.id as source_id, lsc.id as chunk_id,
+           exists (select 1 from requested
+             where lower(ls.title) like '%' || lower(requested.title) || '%'
+               and upper(lsc.section) = requested.section) as exact_section,
+           to_tsvector('simple', coalesce(lsc.heading, '') || ' ' || coalesce(lsc.section, '') || ' ' || lsc.content) as searchable
          from legal_source_chunks lsc
-         join (select ls.id ${reviewEligibility("$2", "$3")}) ls on ls.id = lsc.source_id
-           and to_tsvector('simple', coalesce(lsc.heading, '') || ' ' || coalesce(lsc.section, '') || ' ' || lsc.content)
-             @@ websearch_to_tsquery('simple', $1)
+         join (select ls.id, ls.title ${reviewEligibility("$2", "$3")}) ls on ls.id = lsc.source_id
+       ),
+       matched as (
+         select
+           source_id, chunk_id,
+           case when exact_section then 1 else 0 end
+             + ts_rank(searchable, websearch_to_tsquery('simple', $1)) as relevance
+         from eligible_chunks
+         where exact_section or searchable @@ websearch_to_tsquery('simple', $1)
        ),
        relevant_sources as (
          select source_id, max(relevance) as best_rank
@@ -100,7 +120,7 @@ export async function retrieveLegalSources(query: string): Promise<RetrievedLega
        join legal_source_chunks lsc on lsc.id = matched.chunk_id
        order by matched.relevance desc, ls.id, lsc.ordinal
        limit 50`,
-      [searchQuery, legalSourceReviewCutoff(now), now],
+      [searchQuery, legalSourceReviewCutoff(now), now, JSON.stringify(explicitStatuteSections(query))],
     );
     if (!candidates.rowCount) {
       await client.query("commit");
