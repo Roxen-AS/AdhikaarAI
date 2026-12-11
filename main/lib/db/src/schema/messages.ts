@@ -1,4 +1,4 @@
-import { integer, jsonb, pgTable, serial, text, timestamp } from "drizzle-orm/pg-core";
+import { index, integer, jsonb, pgTable, serial, text, timestamp } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod/v4";
 
@@ -13,7 +13,9 @@ export const messages = pgTable("messages", {
   content: text("content").notNull(),
   sources: jsonb("sources").$type<LegalSourceReference[]>().notNull().default([]),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-});
+}, (table) => [
+  index("messages_conversation_created_idx").on(table.conversationId, table.createdAt, table.id),
+]);
 
 export interface LegalSourceReference {
   id: number;
