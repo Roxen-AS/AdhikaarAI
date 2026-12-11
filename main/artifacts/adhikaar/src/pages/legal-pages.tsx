@@ -1,6 +1,7 @@
 import { Link } from "wouter";
 import { ArrowLeft, Mail, Scale, ShieldCheck } from "lucide-react";
 import { legalContact } from "@/lib/legal-contact";
+import { LEGAL_DOCUMENTS_PUBLISHED } from "@workspace/api-zod";
 import SupportRequestPortal from "@/pages/support-request-portal";
 
 type SectionProps = { title: string; children: React.ReactNode };
@@ -25,9 +26,9 @@ function LegalLayout({ title, icon, children }: { title: string; icon: React.Rea
           <div className="mb-3 flex items-center gap-3 text-primary">{icon}<span className="text-sm font-medium">Adhikaar.AI · India</span></div>
           <h1 className="text-3xl font-bold tracking-tight">{title}</h1>
           <p className="mt-2 text-sm text-muted-foreground">Last updated: {legalContact.lastUpdated}</p>
-          <p className="mt-4 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
+          {!LEGAL_DOCUMENTS_PUBLISHED && <p className="mt-4 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
             Draft for product review. Replace the clearly marked contact and business details, confirm the actual data flows, and obtain Indian counsel review before public launch.
-          </p>
+          </p>}
         </header>
         <article className="space-y-7">{children}</article>
         <footer className="mt-12 flex flex-wrap gap-x-5 gap-y-2 border-t border-border pt-5 text-sm text-muted-foreground">

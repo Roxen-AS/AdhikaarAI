@@ -3,7 +3,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import bcrypt from "bcryptjs";
 import { and, eq, gt, isNull, lt, ne, sql } from "drizzle-orm";
 import { db, users, wallets, lawyerProfiles, walletTransactions, conversations, sessions, authActionTokens, pilotInviteRedemptions, userLegalAcceptances } from "@workspace/db";
-import { LEGAL_DOCUMENT_VERSIONS } from "@workspace/api-zod";
+import { LEGAL_DOCUMENTS_PUBLISHED, LEGAL_DOCUMENT_VERSIONS } from "@workspace/api-zod";
 import { authActionUrl, isAuthEmailConfigured, sendAuthEmail, supportInboxAddress } from "../lib/auth-email";
 import { ObjectStorageService } from "../lib/objectStorage";
 import { enforceRateLimits } from "./rate-limit";
@@ -145,7 +145,7 @@ function pilotInvitations(): Map<string, string> {
 
 function getSignupPauseReason(): string | null {
   if (process.env.NODE_ENV !== "production") return null;
-  if (process.env.LEGAL_DOCUMENTS_FINALIZED !== "true") {
+  if (!LEGAL_DOCUMENTS_PUBLISHED || process.env.LEGAL_DOCUMENTS_FINALIZED !== "true") {
     return "Account creation is paused until the operator has finalized the Terms and Privacy Notice.";
   }
   const publicContactFields = [
@@ -154,7 +154,13 @@ function getSignupPauseReason(): string | null {
     "VITE_LEGAL_GRIEVANCE_OFFICER", "VITE_LEGAL_GRIEVANCE_EMAIL",
     "VITE_LEGAL_GRIEVANCE_PHONE", "VITE_LEGAL_PRIVACY_EMAIL",
   ];
-  if (publicContactFields.some((field) => !process.env[field]?.trim())) {
+  if (publicContactFields.some((field) => {
+    const value = process.env[field]?.trim();
+    if (!value || /^\[.*\]$/.test(value)) return true;
+    if (!field.endsWith("_EMAIL")) return false;
+    return !normalizeEmail(value) || /\.(?:example|invalid|test|localhost)$/i.test(value)
+      || /@(?:[^@]+\.)?example\.(?:com|net|org)$/i.test(value);
+  })) {
     return "Account creation is paused until the operator has configured the public contact details.";
   }
   if (!isAuthEmailConfigured()) return "Account creation is paused until email verification is configured.";
