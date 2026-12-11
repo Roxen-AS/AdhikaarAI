@@ -21,6 +21,30 @@ interface IntegrityRow extends LegalSourceReviewMaterial {
   content: string;
 }
 
+const reviewEligibility = (cutoff: "$1" | "$2", now: "$2" | "$3") => `
+  from legal_sources ls
+  join users reviewer on reviewer.id = ls.reviewed_by
+    and reviewer.is_platform_admin = true and reviewer.role = 'lawyer'
+  join lawyer_profiles reviewer_profile on reviewer_profile.user_id = reviewer.id
+    and reviewer_profile.verified = true
+  where ls.status = 'active'
+    and ls.reviewed_at > ${cutoff}::timestamptz
+    and ls.reviewed_at <= ${now}::timestamptz
+    and nullif(trim(ls.review_note), '') is not null
+    and ls.reviewed_content_sha256 is not null
+`;
+
+export async function hasReviewedLegalMaterial(): Promise<boolean> {
+  const now = new Date();
+  const { rows: [result] } = await pool.query<{ available: boolean }>(
+    `select exists (select 1 ${reviewEligibility("$1", "$2")}
+       and exists (select 1 from legal_source_chunks where source_id = ls.id)
+     ) as available`,
+    [legalSourceReviewCutoff(now), now],
+  );
+  return result.available;
+}
+
 // With the simple PostgreSQL dictionary, conversational lead-ins become
 // required terms. Strip only known wrappers and preserve the remaining query.
 function legalSearchQuery(question: string): string {
@@ -49,15 +73,7 @@ export async function retrieveLegalSources(query: string): Promise<RetrievedLega
              websearch_to_tsquery('simple', $1)
            ) as relevance
          from legal_source_chunks lsc
-         join legal_sources ls on ls.id = lsc.source_id
-         join users reviewer on reviewer.id = ls.reviewed_by
-           and reviewer.is_platform_admin = true and reviewer.role = 'lawyer'
-         join lawyer_profiles reviewer_profile on reviewer_profile.user_id = reviewer.id
-           and reviewer_profile.verified = true
-         where ls.status = 'active'
-           and ls.reviewed_at > $2::timestamptz
-           and ls.reviewed_at <= $3::timestamptz
-           and nullif(trim(ls.review_note), '') is not null
+         join (select ls.id ${reviewEligibility("$2", "$3")}) ls on ls.id = lsc.source_id
            and to_tsvector('simple', coalesce(lsc.heading, '') || ' ' || coalesce(lsc.section, '') || ' ' || lsc.content)
              @@ websearch_to_tsquery('simple', $1)
        ),

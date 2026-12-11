@@ -1,7 +1,7 @@
 import { Router, type IRouter } from "express";
 import { and, eq, asc, desc, gt, inArray, sql } from "drizzle-orm";
 import { aiRequestReservations, db, conversations, messages, monthlyUsage, users } from "@workspace/db";
-import { retrieveLegalSources } from "./sources";
+import { hasReviewedLegalMaterial, retrieveLegalSources } from "./sources";
 import { sanitizeLegalAnswer } from "../../lib/legal-answer-integrity";
 import { releaseAiRequest, reserveAiRequest } from "../../plans";
 import {
@@ -182,6 +182,17 @@ ${formatInstruction}${langInstruction}`;
 
 ${formatInstruction}${langInstruction}`;
 }
+
+router.get("/openai/status", async (req, res): Promise<void> => {
+  if (!requireAuth(req, res)) return;
+  const reason = aiUnavailableReason();
+  if (reason) {
+    res.json({ available: false, reason });
+    return;
+  }
+  const available = await hasReviewedLegalMaterial();
+  res.json({ available, reason: available ? null : "Legal answers are paused while official sources are being reviewed." });
+});
 
 router.get("/openai/conversations", async (req, res): Promise<void> => {
   const userId = requireAuth(req, res);

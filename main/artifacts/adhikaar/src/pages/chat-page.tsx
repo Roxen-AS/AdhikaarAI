@@ -28,7 +28,7 @@ import {
   Printer,
   Sparkles,
 } from "lucide-react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import { useAuth } from "@/contexts/AuthContext";
 
@@ -250,6 +250,17 @@ export default function ChatPage() {
   }, []);
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  const chatStatus = useQuery<{ available: boolean; reason: string | null }>({
+    queryKey: ["legal-chat-status", user?.id],
+    enabled: !!user && !localDemoEnabled,
+    refetchOnWindowFocus: true,
+    queryFn: async ({ signal }) => {
+      const response = await fetch("/api/openai/status", { credentials: "include", signal });
+      if (!response.ok) throw new Error("Could not check legal chat availability.");
+      return response.json();
+    },
+  });
+  const chatPaused = chatStatus.data?.available === false;
 
   useEffect(() => {
     if (!user) return;
@@ -294,7 +305,7 @@ export default function ChatPage() {
   }, [messages, isStreaming]);
 
   const handleSendMessage = async (text: string = inputValue) => {
-    if (!text.trim() || isStreaming || activeRequest.current) return;
+    if (!text.trim() || isStreaming || activeRequest.current || chatPaused) return;
 
     const userText = text.trim();
     setInputValue("");
@@ -857,6 +868,7 @@ export default function ChatPage() {
                       <button
                         key={i}
                         className="text-left p-4 rounded-xl border border-border bg-card/60 hover:bg-card hover:border-primary/50 transition-all shadow-sm hover:shadow-md text-foreground group flex flex-col justify-between"
+                        disabled={chatPaused}
                         onClick={() => handleSendMessage(scenario.query)}
                         data-testid={`button-suggested-${i}`}
                       >
@@ -1012,6 +1024,12 @@ export default function ChatPage() {
           {/* Input Bar */}
           <div className="flex-none p-4 bg-background/90 backdrop-blur-xl border-t border-border">
             <div className="max-w-3xl mx-auto">
+              {chatPaused && (
+                <div className="mb-2 flex items-center justify-between gap-3 rounded-lg border border-border p-3 text-sm text-muted-foreground">
+                  <p role="status">{chatStatus.data?.reason}</p>
+                  <Button size="sm" variant="outline" disabled={chatStatus.isFetching} onClick={() => void chatStatus.refetch()}>Check again</Button>
+                </div>
+              )}
               {planUsage && (
                 <p className="mb-2 text-center text-xs text-muted-foreground">
                   {planUsage.remaining} of {planUsage.limit} monthly AI requests remaining
@@ -1035,7 +1053,7 @@ export default function ChatPage() {
                       ? "bg-primary text-primary-foreground hover:bg-primary/85 shadow-md shadow-primary/20"
                       : "bg-muted text-muted-foreground"
                   }`}
-                  disabled={isStreaming ? !activeRequest.current : !inputValue.trim()}
+                  disabled={isStreaming ? !activeRequest.current : chatPaused || !inputValue.trim()}
                   onClick={() => isStreaming ? activeRequest.current?.abort() : void handleSendMessage()}
                   aria-label={isStreaming ? "Stop answer" : "Send question"}
                   data-testid="button-send"
