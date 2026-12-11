@@ -1,26 +1,29 @@
 const RESEND_EMAILS_API = "https://api.resend.com/emails";
+const emailPattern = /^[^\s@<>,]+@[^\s@<>,]+\.[^\s@<>,]+$/;
 
 export function supportInboxAddress(): string | undefined {
   const address = process.env.SUPPORT_INBOX_EMAIL?.trim();
-  if (!address || !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(address)) return undefined;
+  if (!address || !emailPattern.test(address)) return undefined;
   return address;
 }
 
 export function isAuthEmailConfigured(): boolean {
-  const apiKey = process.env["RESEND_API_KEY"];
-  const from = process.env["AUTH_EMAIL_FROM"];
-  const publicUrl = process.env["AUTH_PUBLIC_URL"];
+  const apiKey = process.env.RESEND_API_KEY?.trim();
+  const from = process.env.AUTH_EMAIL_FROM?.trim();
+  const publicUrl = process.env.AUTH_PUBLIC_URL?.trim();
   if (!apiKey || !from || !publicUrl) return false;
+  const senderAddress = from.match(/^[^<>\r\n]+<([^<>]+)>$/)?.[1] ?? from;
+  if (!emailPattern.test(senderAddress)) return false;
 
-  try {
-    const parsed = new URL(publicUrl);
-    if (parsed.username || parsed.password || parsed.search || parsed.hash) return false;
-    if (process.env.NODE_ENV === "production"
-      && (parsed.protocol !== "https:" || ["localhost", "127.0.0.1"].includes(parsed.hostname))) return false;
-    return parsed.protocol === "https:" || (process.env.NODE_ENV !== "production" && parsed.hostname === "localhost");
-  } catch {
-    return false;
+  const parsed = URL.parse(publicUrl);
+  if (!parsed || parsed.username || parsed.password || parsed.search || parsed.hash) return false;
+  if (process.env.NODE_ENV !== "production") {
+    return parsed.protocol === "https:" || (parsed.protocol === "http:" && parsed.hostname === "localhost");
   }
+  if (senderAddress.toLowerCase().endsWith("@resend.dev") || parsed.protocol !== "https:" || parsed.pathname !== "/") return false;
+  const origins = (process.env.CORS_ALLOWED_ORIGINS ?? "").split(",").map((origin) => origin.trim());
+  if (process.env.RENDER_EXTERNAL_HOSTNAME) origins.push(`https://${process.env.RENDER_EXTERNAL_HOSTNAME}`);
+  return origins.includes(parsed.origin);
 }
 
 export function authActionUrl(path: "verify-email" | "reset-password", token: string): string {
@@ -42,11 +45,11 @@ export async function sendAuthEmail(args: {
   const response = await fetch(RESEND_EMAILS_API, {
     method: "POST",
     headers: {
-      Authorization: `Bearer ${process.env["RESEND_API_KEY"]}`,
+      Authorization: `Bearer ${process.env.RESEND_API_KEY!.trim()}`,
       "Content-Type": "application/json",
     },
     body: JSON.stringify({
-      from: process.env["AUTH_EMAIL_FROM"],
+      from: process.env.AUTH_EMAIL_FROM!.trim(),
       to: [args.to],
       subject: args.subject,
       text: args.text,
