@@ -1,5 +1,5 @@
 import { Router, type IRouter } from "express";
-import { eq, and, or, asc, desc, getTableColumns } from "drizzle-orm";
+import { eq, and, or, asc, desc, getTableColumns, sql } from "drizzle-orm";
 import { db, connections, platformMessages, users, lawyerProfiles, callSessions } from "@workspace/db";
 import { enforceRateLimits } from "./rate-limit";
 import { isLawyerDirectoryEnabled, sendLawyerDirectoryUnavailable } from "../lib/lawyer-directory-gate";
@@ -158,11 +158,35 @@ router.get("/connections/:id/messages", async (req, res): Promise<void> => {
 
   const connId = Number(req.params["id"]);
   const userId = req.session!.userId!;
+  const before = req.query.before;
+  const paginated = req.query.page === "latest" || before !== undefined;
+  if (before !== undefined && (typeof before !== "string" || !/^\d+$/.test(before)
+    || Number(before) < 1 || Number(before) > 2_147_483_647)) {
+    res.status(400).json({ error: "Invalid message cursor" }); return;
+  }
 
   try {
     const [conn] = await db.select().from(connections).where(eq(connections.id, connId));
     if (!conn || (conn.citizenId !== userId && conn.lawyerId !== userId)) {
       res.status(403).json({ error: "Forbidden" }); return;
+    }
+
+    if (paginated) {
+      const [cursor] = before === undefined ? [] : await db.select({ id: platformMessages.id })
+        .from(platformMessages).where(and(eq(platformMessages.connectionId, connId), eq(platformMessages.id, Number(before))));
+      if (before !== undefined && !cursor) {
+        res.status(400).json({ error: "Invalid message cursor" }); return;
+      }
+      const size = 50;
+      const newestFirst = await db.select().from(platformMessages).where(and(
+        eq(platformMessages.connectionId, connId),
+        cursor && sql`(${platformMessages.createdAt}, ${platformMessages.id}) < (
+          select pm.created_at, pm.id from platform_messages pm where pm.id = ${cursor.id}
+        )`,
+      )).orderBy(desc(platformMessages.createdAt), desc(platformMessages.id)).limit(size + 1);
+      const messages = newestFirst.slice(0, size).reverse();
+      res.json({ messages, before: newestFirst.length > size ? messages[0].id : null });
+      return;
     }
 
     const msgs = await db.select().from(platformMessages)

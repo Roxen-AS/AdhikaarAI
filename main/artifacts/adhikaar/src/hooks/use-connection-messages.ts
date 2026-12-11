@@ -13,6 +13,21 @@ interface PlatformMessage {
 }
 
 const emptyMessages: PlatformMessage[] = [];
+interface MessagePage {
+  messages: PlatformMessage[];
+  before: number | null;
+}
+
+async function fetchMessagePage(connectionId: number, before?: number, signal?: AbortSignal): Promise<MessagePage> {
+  const query = before === undefined ? "page=latest" : `before=${before}`;
+  const response = await fetch(`/api/connections/${connectionId}/messages?${query}`, {
+    credentials: "include",
+    signal,
+  });
+  if (!response.ok) throw new Error("Message history could not be loaded.");
+  return response.json();
+}
+
 const messageKey = (userId: number | undefined, connectionId: number | undefined) =>
   ["connection-messages", userId, connectionId] as const;
 
@@ -24,17 +39,43 @@ export function useConnectionMessages(
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [drafts, setDrafts] = useState<Record<number, string>>({});
-  const history = useQuery<PlatformMessage[]>({
+  const history = useQuery<MessagePage>({
     queryKey: messageKey(userId, connectionId),
     enabled: active && userId !== undefined && connectionId !== undefined,
     refetchInterval: (query) => query.state.status === "error" ? false : 20_000,
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: true,
-    queryFn: async ({ signal }): Promise<PlatformMessage[]> => {
-      const response = await fetch(`/api/connections/${connectionId}/messages`, { credentials: "include", signal });
-      if (!response.ok) throw new Error("Message history could not be loaded.");
-      return response.json();
+    queryFn: async ({ signal }) => {
+      const page = await fetchMessagePage(connectionId!, undefined, signal);
+      const previous = queryClient.getQueryData<MessagePage>(messageKey(userId, connectionId));
+      if (!previous?.messages.length) return page;
+
+      const lastSeen = previous.messages.at(-1)!;
+      const fetched = [...page.messages];
+      let before = page.before;
+      // Close any gap if the thread received more than one page between polls.
+      while (before !== null && !fetched.some((message) => message.id === lastSeen.id)) {
+        const older = await fetchMessagePage(connectionId!, before, signal);
+        fetched.unshift(...older.messages);
+        before = older.before;
+      }
+      const overlap = fetched.findIndex((message) => message.id === lastSeen.id);
+      if (overlap < 0) return { messages: fetched, before };
+      return { messages: [...previous.messages, ...fetched.slice(overlap + 1)], before: previous.before };
     },
+  });
+  const before = history.data?.before;
+  const loadOlder = useMutation({
+    mutationFn: ({ id, cursor }: { id: number; cursor: number }) => fetchMessagePage(id, cursor),
+    onSuccess: async (page, { id, cursor }) => {
+      const key = messageKey(userId, id);
+      await queryClient.cancelQueries({ queryKey: key, exact: true });
+      queryClient.setQueryData<MessagePage>(key, (current) => {
+        if (!current || current.before !== cursor) return current;
+        return { messages: [...page.messages, ...current.messages], before: page.before };
+      });
+    },
+    onError: () => toast({ title: "Older messages could not be loaded. Try again.", variant: "destructive" }),
   });
   const send = useMutation({
     mutationFn: async ({ id, content }: { id: number; content: string }): Promise<PlatformMessage> => {
@@ -74,10 +115,18 @@ export function useConnectionMessages(
   return {
     viewportRef,
     onViewportScroll,
-    messages: history.data ?? emptyMessages,
+    messages: history.data?.messages ?? emptyMessages,
     messageHistoryLoading: history.isPending,
     messageHistoryError: history.isError,
     retryMessages: () => void history.refetch(),
+    hasOlderMessages: before != null,
+    loadingOlderMessages: loadOlder.isPending,
+    loadOlderMessages: () => {
+      if (connectionId !== undefined && before != null && !loadOlder.isPending) {
+        followLatest.current = false;
+        loadOlder.mutate({ id: connectionId, cursor: before });
+      }
+    },
     msgInput,
     setMsgInput: (text: string) => {
       if (connectionId !== undefined) setDrafts((current) => ({ ...current, [connectionId]: text }));

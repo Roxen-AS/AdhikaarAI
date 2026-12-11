@@ -50,7 +50,7 @@ export default function LawyerDashboard() {
   const connections = connectionList.data ?? [];
   const [selectedConnectionId, setSelectedConnectionId] = useState<number | null>(null);
   const selectedConn = connections.find(conn => conn.id === selectedConnectionId && conn.status === "connected");
-  const { messages, msgInput, setMsgInput, sendMessage, sendingMessage, messageHistoryLoading, messageHistoryError, retryMessages, viewportRef, onViewportScroll } =
+  const { messages, msgInput, setMsgInput, sendMessage, sendingMessage, messageHistoryLoading, messageHistoryError, retryMessages, hasOlderMessages, loadingOlderMessages, loadOlderMessages, viewportRef, onViewportScroll } =
     useConnectionMessages(user?.id, selectedConn?.id, tab === "messages" && selectedConn?.status === "connected");
   const [saving, setSaving] = useState(false);
   const [newCase, setNewCase] = useState({ title: "", court: "", year: "", outcome: "win", description: "" });
@@ -521,6 +521,7 @@ export default function LawyerDashboard() {
                           {!messageHistoryLoading && !messageHistoryError && messages.length === 0 && <p className="text-muted-foreground text-sm text-center py-8">No messages yet. Start the conversation.</p>}
                           {messageHistoryLoading && <p role="status" className="text-sm text-muted-foreground text-center py-8">Loading messages…</p>}
                           {messageHistoryError && <Button variant="link" onClick={retryMessages}>Couldn’t load messages. Retry</Button>}
+                          {hasOlderMessages && <Button variant="link" disabled={loadingOlderMessages} onClick={loadOlderMessages}>{loadingOlderMessages ? "Loading older messages…" : "Load older messages"}</Button>}
                           {messages.map(msg => (
                             <div key={msg.id} className={`flex ${msg.senderId === user?.id ? "justify-end" : "justify-start"}`}>
                               <div className={`max-w-[75%] px-4 py-2.5 rounded-2xl text-sm ${msg.senderId === user?.id ? "bg-primary text-primary-foreground rounded-tr-sm" : "bg-secondary text-secondary-foreground rounded-tl-sm"}`}>
