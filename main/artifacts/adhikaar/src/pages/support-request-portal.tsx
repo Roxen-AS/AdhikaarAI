@@ -59,6 +59,7 @@ export default function SupportRequestPortal() {
   const [description, setDescription] = useState("");
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [submissionAvailable, setSubmissionAvailable] = useState<boolean | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const lastSubmission = useRef<{ payload: string; id: string } | null>(null);
@@ -73,6 +74,7 @@ export default function SupportRequestPortal() {
       if (!response.ok) throw new Error(data.error ?? "Your requests are unavailable.");
       setRequests(data.requests ?? []);
       setEvents(data.events ?? []);
+      setSubmissionAvailable(typeof data.submissionAvailable === "boolean" ? data.submissionAvailable : null);
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : "Your requests are unavailable.");
     } finally {
@@ -84,7 +86,7 @@ export default function SupportRequestPortal() {
 
   const submit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!user || submitting) return;
+    if (!user || submitting || submissionAvailable !== true) return;
     setSubmitting(true);
     setError("");
     setNotice("");
@@ -135,7 +137,7 @@ export default function SupportRequestPortal() {
         <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-100">Verify your account email before submitting an in-app request. The published contact details remain available above.</p>
       ) : (
         <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-          <form onSubmit={submit} className="space-y-3 rounded-lg border border-border bg-background p-4">
+          {submissionAvailable === true ? <form onSubmit={submit} className="space-y-3 rounded-lg border border-border bg-background p-4">
             <label className="block space-y-1.5 text-sm">
               <span className="text-foreground">Request type</span>
               <select value={category} onChange={(event) => setCategory(event.target.value)} className="h-10 w-full rounded-md border border-input bg-card px-3 text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
@@ -151,19 +153,25 @@ export default function SupportRequestPortal() {
               <Textarea value={description} onChange={(event) => setDescription(event.target.value)} minLength={20} maxLength={4000} required rows={5} placeholder="Explain what happened and what help you need. Include dates or an app reference if relevant." />
               <span className="text-xs text-muted-foreground">{description.length}/4,000 characters. Do not include sensitive identity or payment data.</span>
             </label>
-            {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
             {notice && <p role="status" className="text-sm text-primary">{notice}</p>}
             <Button type="submit" disabled={submitting} className="w-full sm:w-auto">
               {submitting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Send className="mr-2 h-4 w-4" />}
               Submit request
             </Button>
-          </form>
+          </form> : (
+            <p role="status" className="rounded-lg border border-border bg-background p-4 text-sm text-muted-foreground">
+              {loading ? "Checking whether new requests are available…" : submissionAvailable === false
+                ? "In-app support is temporarily closed. Use the published contact details above."
+                : "Could not check whether new requests are available. Refresh your requests to try again."}
+            </p>
+          )}
 
           <div className="space-y-3">
             <div className="flex items-center justify-between gap-3">
               <h3 className="font-medium text-foreground">Your requests</h3>
               <Button size="sm" variant="ghost" onClick={() => void loadRequests()} disabled={loading} aria-label="Refresh requests"><RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} /></Button>
             </div>
+            {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
             {loading && requests.length === 0 ? (
               <p className="text-sm text-muted-foreground">Loading requests…</p>
             ) : requests.length === 0 ? (

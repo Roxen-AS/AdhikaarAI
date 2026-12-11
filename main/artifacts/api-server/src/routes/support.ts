@@ -44,6 +44,10 @@ function isPlainText(value: unknown, min: number, max: number): value is string 
     && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value);
 }
 
+function canSubmitSupportRequest(): boolean {
+  return process.env.NODE_ENV !== "production" || Boolean(supportInboxAddress() && isAuthEmailConfigured());
+}
+
 router.get("/support/mine", async (req, res): Promise<void> => {
   const userId = requireAuth(req, res);
   if (!userId) return;
@@ -74,7 +78,7 @@ router.get("/support/mine", async (req, res): Promise<void> => {
           .where(inArray(supportRequestEvents.requestId, requests.map((item) => item.id)))
           .orderBy(desc(supportRequestEvents.createdAt))
       : [];
-    res.json({ requests, events });
+    res.json({ requests, events, submissionAvailable: canSubmitSupportRequest() });
   } catch (err) {
     req.log.error({ err, userId }, "Support request lookup failed");
     res.status(500).json({ error: "Your support requests are unavailable." });
@@ -113,8 +117,7 @@ router.post("/support", async (req, res): Promise<void> => {
     return true;
   };
 
-  if (process.env.NODE_ENV === "production"
-    && (!supportInboxAddress() || !isAuthEmailConfigured())) {
+  if (!canSubmitSupportRequest()) {
     res.status(503).json({ error: "In-app support is not accepting requests until a monitored inbox and transactional email are configured. Use the published support contact instead." });
     return;
   }
