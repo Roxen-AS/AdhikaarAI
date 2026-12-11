@@ -47,6 +47,11 @@ jobs:
           node-version: '24.21.0'
       - name: Install locked dependencies
         run: corepack pnpm install --frozen-lockfile --prod=false
+      - name: Verify the staging API before packaging
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          STAGING_API_ORIGIN: ${{ inputs.android_api_origin }}
+        run: node scripts/check-pilot-deployment.mjs "$STAGING_API_ORIGIN" "$GITHUB_SHA"
       - name: Check TypeScript
         run: |
           corepack pnpm run typecheck:libs
@@ -97,6 +102,7 @@ jobs:
           if grep -q 'synthetic-body-marker' smoke-server.log; then exit 1; fi
 
   android:
+    needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     defaults:
@@ -146,6 +152,7 @@ jobs:
           retention-days: 7
 
   ios:
+    needs: build
     runs-on: macos-26
     timeout-minutes: 20
     defaults:
