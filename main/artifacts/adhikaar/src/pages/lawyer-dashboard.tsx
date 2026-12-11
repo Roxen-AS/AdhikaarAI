@@ -45,6 +45,7 @@ export default function LawyerDashboard() {
   const [tab, setTab] = useState<Tab>("profile");
   const [profile, setProfile] = useState<any>({});
   const [submittingVerification, setSubmittingVerification] = useState(false);
+  const [checkingVerification, setCheckingVerification] = useState(false);
   const [cases, setCases] = useState<LawyerCase[]>([]);
   const connectionList = useConnections(user?.id);
   const connections = connectionList.data ?? [];
@@ -115,19 +116,57 @@ export default function LawyerDashboard() {
     }
   };
 
+  const refreshVerification = async () => {
+    if (checkingVerification || submittingVerification) return;
+    setCheckingVerification(true);
+    try {
+      const response = await fetch("/api/verification/status", { credentials: "include" });
+      if (!response.ok) throw new Error("Review status could not be loaded");
+      const data = await response.json();
+      setProfile((current: any) => ({
+        ...current,
+        verified: data.status === "verified",
+        verificationStatus: data.status,
+        verificationSubmittedAt: data.submittedAt,
+        verificationReviewedAt: data.reviewedAt,
+        verificationNote: data.note,
+      }));
+    } catch {
+      toast({ title: "Could not refresh review status", description: "Check your connection and try again.", variant: "destructive" });
+    } finally {
+      setCheckingVerification(false);
+    }
+  };
+
   const submitVerification = async () => {
+    if (submittingVerification || checkingVerification) return;
     setSubmittingVerification(true);
-    const response = await fetch("/api/verification/lawyer/submit", {
-      method: "POST", credentials: "include",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ barId: profile.barId, barCouncil: profile.barCouncil }),
-    });
-    const data = await response.json().catch(() => ({}));
-    setSubmittingVerification(false);
-    if (response.ok) {
-      setProfile((current: any) => ({ ...current, verificationStatus: data.status, verificationSubmittedAt: data.submittedAt, verified: false }));
+    try {
+      const response = await fetch("/api/verification/lawyer/submit", {
+        method: "POST", credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ barId: profile.barId, barCouncil: profile.barCouncil }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error ?? "Try again or check your review status.");
+      setProfile((current: any) => ({
+        ...current,
+        verificationStatus: data.status,
+        verificationSubmittedAt: data.submittedAt,
+        verificationReviewedAt: null,
+        verificationNote: null,
+        verified: false,
+      }));
       toast({ title: "Verification submitted", description: "Your enrollment details are pending review." });
-    } else toast({ title: "Could not submit", description: data.error, variant: "destructive" });
+    } catch (error) {
+      toast({
+        title: "Could not confirm submission",
+        description: error instanceof TypeError ? "Check your connection and refresh the review status before retrying." : (error as Error).message,
+        variant: "destructive",
+      });
+    } finally {
+      setSubmittingVerification(false);
+    }
   };
 
   const handlePicUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -307,14 +346,19 @@ export default function LawyerDashboard() {
                   </div>
 
                   <div className="bg-card border border-border rounded-xl p-4 space-y-3">
-                    <div className="flex items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
                         <p className="font-semibold">Bar Council enrollment review</p>
-                        <p className="text-sm text-muted-foreground">Status: {profile.verificationStatus === "verified" ? "Enrollment reviewed" : profile.verificationStatus === "pending" ? "Under review" : profile.verificationStatus === "needs_changes" ? "Changes requested" : profile.verificationStatus === "revoked" ? "Approval revoked" : profile.verificationStatus ?? "Not submitted"}</p>
+                        <p role="status" className="text-sm text-muted-foreground">Status: {profile.verificationStatus === "verified" ? "Enrollment reviewed" : profile.verificationStatus === "pending" ? "Under review" : profile.verificationStatus === "needs_changes" ? "Changes requested" : profile.verificationStatus === "revoked" ? "Approval revoked" : profile.verificationStatus ?? "Not submitted"}</p>
                       </div>
-                      <Button variant="outline" onClick={submitVerification} disabled={submittingVerification || profile.verificationStatus === "pending" || profile.verificationStatus === "verified"}>
-                        {submittingVerification ? <Loader2 className="h-4 w-4 animate-spin" /> : "Submit for review"}
-                      </Button>
+                      <div className="flex flex-wrap gap-2">
+                        <Button variant="ghost" onClick={refreshVerification} disabled={checkingVerification || submittingVerification}>
+                          {checkingVerification ? "Checking…" : "Refresh status"}
+                        </Button>
+                        <Button variant="outline" onClick={submitVerification} disabled={submittingVerification || checkingVerification || profile.verificationStatus === "pending" || profile.verificationStatus === "verified"}>
+                          {submittingVerification ? <Loader2 className="h-4 w-4 animate-spin" /> : "Submit for review"}
+                        </Button>
+                      </div>
                     </div>
                     <p className="text-xs text-muted-foreground">Enter your State Bar Council and enrollment ID below. These details are sent to Adhikaar.AI for manual review by authorized platform reviewers and are not shown on your public profile. Your profile appears in the verified directory only after approval. Do not enter Aadhaar details here.</p>
                     {profile.verificationNote && <p className="text-sm text-amber-400">Review note: {profile.verificationNote}</p>}
