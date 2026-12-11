@@ -76,6 +76,7 @@ interface Message {
     officialUrl: string;
     section: string | null;
     sourceAsOf: string | null;
+    reviewUnavailable?: boolean;
   }[];
 }
 
@@ -996,6 +997,9 @@ export default function ChatPage() {
                       {msg.sources?.length ? (
                         <>
                           <p className="mb-1.5 text-xs font-semibold text-muted-foreground">{localDemoEnabled ? "Source references · local demo enabled" : "Official material retrieved"}</p>
+                          {msg.sources.some(source => source.reviewUnavailable) && (
+                            <p className="mb-2 text-xs text-muted-foreground">A source used in this answer is no longer eligible for retrieval. Check the current official text before relying on this answer.</p>
+                          )}
                           <ul className="space-y-1">
                             {msg.sources.map((source, index) => (
                               <li key={`${source.id}-${index}`} className="text-xs text-muted-foreground">
@@ -1003,6 +1007,7 @@ export default function ChatPage() {
                                   [{index + 1}] {source.citation}{source.section ? ` · ${source.section}` : ""}
                                 </a>
                                 {source.sourceAsOf ? ` · Source version: ${source.sourceAsOf}` : ""}
+                                {source.reviewUnavailable ? " · Review unavailable" : ""}
                               </li>
                             ))}
                           </ul>

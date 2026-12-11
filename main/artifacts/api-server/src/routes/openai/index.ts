@@ -1,7 +1,7 @@
 import { Router, type IRouter } from "express";
 import { and, eq, asc, desc, gt, inArray, sql } from "drizzle-orm";
-import { aiRequestReservations, db, conversations, messages, monthlyUsage, users } from "@workspace/db";
-import { hasReviewedLegalMaterial, retrieveLegalSources } from "./sources";
+import { aiRequestReservations, db, conversations, messages, monthlyUsage, users, type Message } from "@workspace/db";
+import { currentReviewedSourceIds, hasReviewedLegalMaterial, retrieveLegalSources } from "./sources";
 import { sanitizeLegalAnswer } from "../../lib/legal-answer-integrity";
 import { releaseAiRequest, reserveAiRequest } from "../../plans";
 import {
@@ -232,6 +232,15 @@ router.post("/openai/conversations", async (req, res): Promise<void> => {
   res.status(201).json(conversation);
 });
 
+async function messagesWithSourceStatus(rows: Message[]) {
+  const references = rows.flatMap(row => row.sources);
+  const activeIds = await currentReviewedSourceIds([...new Set(references.map(source => source.id))]);
+  return rows.map(row => ({
+    ...row,
+    sources: row.sources.map(source => ({ ...source, reviewUnavailable: !activeIds.has(source.id) })),
+  }));
+}
+
 router.get("/openai/conversations/:id", async (req, res): Promise<void> => {
   const userId = requireAuth(req, res);
   if (!userId) return;
@@ -253,7 +262,7 @@ router.get("/openai/conversations/:id", async (req, res): Promise<void> => {
     .from(messages)
     .where(eq(messages.conversationId, params.data.id))
     .orderBy(asc(messages.createdAt), asc(messages.id));
-  res.json({ ...conversation, messages: msgs });
+  res.json({ ...conversation, messages: await messagesWithSourceStatus(msgs) });
 });
 
 router.delete("/openai/conversations/:id", async (req, res): Promise<void> => {
@@ -296,7 +305,7 @@ router.get("/openai/conversations/:id/messages", async (req, res): Promise<void>
     .from(messages)
     .where(eq(messages.conversationId, params.data.id))
     .orderBy(asc(messages.createdAt), asc(messages.id));
-  res.json(msgs);
+  res.json(await messagesWithSourceStatus(msgs));
 });
 
 router.post("/openai/conversations/:id/messages", async (req, res): Promise<void> => {

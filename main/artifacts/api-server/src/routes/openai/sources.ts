@@ -34,6 +34,16 @@ const reviewEligibility = (cutoff: "$1" | "$2", now: "$2" | "$3") => `
     and ls.reviewed_content_sha256 is not null
 `;
 
+export async function currentReviewedSourceIds(ids: number[]): Promise<Set<number>> {
+  if (!ids.length) return new Set();
+  const now = new Date();
+  const { rows } = await pool.query<{ id: number }>(
+    `select ls.id ${reviewEligibility("$1", "$2")} and ls.id = any($3::int[])`,
+    [legalSourceReviewCutoff(now), now, ids],
+  );
+  return new Set(rows.map(row => row.id));
+}
+
 export async function hasReviewedLegalMaterial(): Promise<boolean> {
   const now = new Date();
   const { rows: [result] } = await pool.query<{ available: boolean }>(
