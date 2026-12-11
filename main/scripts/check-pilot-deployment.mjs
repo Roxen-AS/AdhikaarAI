@@ -7,6 +7,15 @@ if ((!localCi && origin.protocol !== "https:") || origin.username || origin.pass
   throw new Error("Provide the HTTPS origin of the pilot deployment or a loopback HTTP origin for CI.");
 }
 
+const testEmail = process.env.PILOT_SMOKE_EMAIL;
+const testPassword = process.env.PILOT_SMOKE_PASSWORD;
+if (Boolean(testEmail) !== Boolean(testPassword)) {
+  throw new Error("Set both PILOT_SMOKE_EMAIL and PILOT_SMOKE_PASSWORD to test a disposable staging account.");
+}
+if (testEmail && localCi) {
+  throw new Error("The authenticated pilot check requires HTTPS.");
+}
+
 function request(path, options) {
   return fetch(new URL(path, origin), {
     ...options,
@@ -78,3 +87,43 @@ for (const nativeOrigin of ["https://localhost", "capacitor://localhost"]) {
   assert.match(preflight.headers.get("access-control-allow-headers") ?? "", /\bcontent-type\b/i);
 }
 console.log("Android and iOS login preflights allow credentials.");
+
+
+if (testEmail && testPassword) {
+  const login = await request("/api/auth/login", {
+    method: "POST",
+    headers: { Origin: origin.origin, "Content-Type": "application/json" },
+    body: JSON.stringify({ email: testEmail, password: testPassword }),
+  });
+  assert.equal(login.status, 200, "The disposable account must be verified and have accepted the current terms");
+  const sessionCookie = login.headers.getSetCookie().find(value => value.startsWith("connect.sid="));
+  assert.ok(sessionCookie, "Login issued a session cookie");
+  const cookie = sessionCookie.split(";", 1)[0];
+  try {
+    assert.ok(/;\s*Secure\b/i.test(sessionCookie), "Session cookie uses Secure");
+    assert.ok(/;\s*HttpOnly\b/i.test(sessionCookie), "Session cookie uses HttpOnly");
+    assert.ok(/;\s*SameSite=None(?:;|$)/i.test(sessionCookie), "Session cookie supports the native app origins");
+    const me = await request("/api/auth/me", { headers: { Cookie: cookie } });
+    assert.equal(me.status, 200, "Session is recognized");
+    assert.ok((await me.json()).email === testEmail.trim().toLowerCase(), "Session belongs to the test account");
+    const plans = await request("/api/plans/me", { headers: { Cookie: cookie } });
+    assert.equal(plans.status, 200, "Account can load plan details");
+    const plan = await plans.json();
+    assert.equal(plan.currentPlan, "free", "Test account is on Free");
+    assert.equal(plan.upgradeAvailable, false, "Paid upgrades are disabled");
+    const topup = await request("/api/wallet/topup", {
+      method: "POST",
+      headers: { Origin: origin.origin, Cookie: cookie },
+    });
+    assert.equal(topup.status, 503, "Wallet top-ups are disabled");
+  } finally {
+    const logout = await request("/api/auth/logout", {
+      method: "POST",
+      headers: { Origin: origin.origin, Cookie: cookie },
+    });
+    assert.equal(logout.status, 200, "Test session signed out");
+  }
+  const ended = await request("/api/auth/me", { headers: { Cookie: cookie } });
+  assert.equal(ended.status, 401, "Signed-out session can no longer access the account");
+  console.log("Authenticated session, Free plan, payment gates and sign-out passed.");
+}

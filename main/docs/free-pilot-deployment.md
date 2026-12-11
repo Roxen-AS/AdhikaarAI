@@ -36,7 +36,7 @@ Set the server-only `PILOT_SIGNUP_INVITES` variable to comma-separated `email=ha
 
 Use a separate Neon database and synthetic accounts for this check. Open `/` and load `/auth` directly to verify that the API serves the web app and its assets. Confirm `/api/healthz` returns HTTP 200 after applying migrations. While legal documents are still in draft, confirm `/api/auth/signup-status` reports `available: false` and a valid signup attempt returns HTTP 503 without creating an account.
 
-With a synthetic, email-verified staging account, sign in over HTTPS and confirm that the session cookie has `Secure` and `HttpOnly`. Check that the account starts on the Free plan, paid upgrades are unavailable, and the disabled lawyer directory, Aadhaar verification, and wallet top-ups return HTTP 503. Once staging has finalized legal details and a verified email sender, test delivery, verification, and password reset with a test mailbox before inviting pilot users.
+For the optional authenticated smoke check, set `PILOT_SMOKE_EMAIL` and `PILOT_SMOKE_PASSWORD` in the local process environment for a disposable, email-verified Free account that has accepted the current documents. Run the same verifier against HTTPS. It checks cookie flags, plan access, disabled upgrades and top-ups, and that sign-out revokes the session. It makes one sign-in attempt and signs out before exiting. Check that the account starts on the Free plan, paid upgrades are unavailable, and the disabled lawyer directory, Aadhaar verification, and wallet top-ups return HTTP 503. Once staging has finalized legal details and a verified email sender, test delivery, verification, and password reset with a test mailbox before inviting pilot users.
 
 ## Public operator and contact details
 
