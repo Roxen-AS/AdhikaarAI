@@ -111,11 +111,25 @@ if (testEmail && testPassword) {
     const plan = await plans.json();
     assert.equal(plan.currentPlan, "free", "Test account is on Free");
     assert.equal(plan.upgradeAvailable, false, "Paid upgrades are disabled");
-    const topup = await request("/api/wallet/topup", {
-      method: "POST",
-      headers: { Origin: origin.origin, Cookie: cookie },
-    });
-    assert.equal(topup.status, 503, "Wallet top-ups are disabled");
+    const verification = await request("/api/verification/status", { headers: { Cookie: cookie } });
+    assert.equal(verification.status, 200, "Account can load verification status");
+    const verificationState = await verification.json();
+    assert.equal(verificationState.role, "citizen", "Use a disposable citizen account for this check");
+    assert.equal(verificationState.status, "unverified", "Disposable account has no identity verification");
+    assert.equal(verificationState.available, false, "Aadhaar verification is disabled");
+    for (const path of [
+      "/api/verification/citizen/start",
+      "/api/wallet/topup",
+      "/api/wallet/withdraw",
+      "/api/wallet/pay-consultation",
+    ]) {
+      const response = await request(path, {
+        method: "POST",
+        headers: { Origin: origin.origin, Cookie: cookie },
+      });
+      assert.equal(response.status, 503, `${path} is disabled during the pilot`);
+      await response.body?.cancel();
+    }
   } finally {
     const logout = await request("/api/auth/logout", {
       method: "POST",
@@ -125,5 +139,5 @@ if (testEmail && testPassword) {
   }
   const ended = await request("/api/auth/me", { headers: { Cookie: cookie } });
   assert.equal(ended.status, 401, "Signed-out session can no longer access the account");
-  console.log("Authenticated session, Free plan, payment gates and sign-out passed.");
+  console.log("Authenticated session, Free plan, verification and payment gates, and sign-out passed.");
 }
