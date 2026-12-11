@@ -126,6 +126,7 @@ router.get("/verification/lawyers/pending", async (req, res): Promise<void> => {
       barId: lawyerProfiles.barId,
       barCouncil: lawyerProfiles.barCouncil,
       submittedAt: lawyerProfiles.verificationSubmittedAt,
+      reviewedAt: lawyerProfiles.verificationReviewedAt,
     }).from(lawyerProfiles).innerJoin(users, eq(users.id, lawyerProfiles.userId))
       .where(eq(lawyerProfiles.verificationStatus, "pending"))
       .orderBy(desc(lawyerProfiles.verificationSubmittedAt));
@@ -150,6 +151,7 @@ router.get("/verification/lawyers/approved/:userId", async (req, res): Promise<v
       barId: lawyerProfiles.barId,
       barCouncil: lawyerProfiles.barCouncil,
       submittedAt: lawyerProfiles.verificationSubmittedAt,
+      reviewedAt: lawyerProfiles.verificationReviewedAt,
     }).from(lawyerProfiles).innerJoin(users, eq(users.id, lawyerProfiles.userId))
       .where(and(eq(users.id, userId), eq(lawyerProfiles.verified, true)));
     if (!lawyer) { res.status(404).json({ error: "No approved lawyer found for that account ID." }); return; }
@@ -177,6 +179,11 @@ router.post("/verification/lawyer/:userId/review", async (req, res): Promise<voi
     res.status(400).json({ error: "Invalid enrollment decision." });
     return;
   }
+  const expectedRevision = req.body?.expectedRevision;
+  if (expectedRevision !== null && typeof expectedRevision !== "string") {
+    res.status(400).json({ error: "Reload the enrollment before saving a decision." });
+    return;
+  }
   const evidenceType = req.body?.evidenceType;
   if (!["state_council_roll", "state_council_confirmation", "no_public_source"].includes(evidenceType)) {
     res.status(400).json({ error: "Choose the official source used for this review." });
@@ -201,12 +208,15 @@ router.post("/verification/lawyer/:userId/review", async (req, res): Promise<voi
       const [existing] = await tx.select({
         status: lawyerProfiles.verificationStatus,
         verified: lawyerProfiles.verified,
+        submittedAt: lawyerProfiles.verificationSubmittedAt,
+        reviewedAt: lawyerProfiles.verificationReviewedAt,
       }).from(lawyerProfiles)
         .where(eq(lawyerProfiles.userId, lawyerUserId))
         .for("update");
       if (!existing) return { kind: "missing" as const };
       const eligible = status === "revoked" ? existing.verified : existing.status === "pending" && !existing.verified;
-      if (!eligible) return { kind: "conflict" as const };
+      const revision = (existing.reviewedAt ?? existing.submittedAt)?.toISOString() ?? null;
+      if (!eligible || revision !== expectedRevision) return { kind: "conflict" as const };
 
       const [profile] = await tx.update(lawyerProfiles).set({
         verificationStatus: status,
@@ -231,7 +241,7 @@ router.post("/verification/lawyer/:userId/review", async (req, res): Promise<voi
       return { kind: "updated" as const, profile };
     });
     if (outcome.kind === "missing") { res.status(404).json({ error: "Lawyer profile not found" }); return; }
-    if (outcome.kind === "conflict") { res.status(409).json({ error: "This decision is unavailable for the current enrollment status. Refresh and try again." }); return; }
+    if (outcome.kind === "conflict") { res.status(409).json({ error: "This enrollment changed. Refresh and check the current details before recording a decision." }); return; }
     res.json(outcome.profile);
   } catch (err) {
     req.log.error({ err }, "Lawyer verification review failed");

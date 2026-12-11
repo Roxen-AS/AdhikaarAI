@@ -12,6 +12,7 @@ interface PendingLawyer {
   barId: string | null;
   barCouncil: string | null;
   submittedAt: string | null;
+  reviewedAt: string | null;
 }
 
 interface ReviewEvent {
@@ -26,6 +27,10 @@ interface ReviewEvent {
   createdAt: string;
 }
 
+function reviewKey(lawyer: PendingLawyer): string {
+  return `${lawyer.userId}:${lawyer.reviewedAt ?? lawyer.submittedAt ?? ""}`;
+}
+
 type EvidenceType = "state_council_roll" | "state_council_confirmation" | "no_public_source";
 
 export default function VerificationAdminPage() {
@@ -33,9 +38,9 @@ export default function VerificationAdminPage() {
   const [, setLocation] = useLocation();
   const [pending, setPending] = useState<PendingLawyer[]>([]);
   const [reviews, setReviews] = useState<ReviewEvent[]>([]);
-  const [notes, setNotes] = useState<Record<number, string>>({});
-  const [evidenceTypes, setEvidenceTypes] = useState<Record<number, EvidenceType | "">>({});
-  const [evidenceReferences, setEvidenceReferences] = useState<Record<number, string>>({});
+  const [notes, setNotes] = useState<Record<string, string>>({});
+  const [evidenceTypes, setEvidenceTypes] = useState<Record<string, EvidenceType | "">>({});
+  const [evidenceReferences, setEvidenceReferences] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [busyId, setBusyId] = useState<number | null>(null);
@@ -83,11 +88,11 @@ export default function VerificationAdminPage() {
   };
 
   const review = async (lawyer: PendingLawyer, status: "verified" | "rejected" | "needs_changes" | "revoked") => {
-    if ((notes[lawyer.userId] ?? "").trim().length < 5) {
+    if ((notes[reviewKey(lawyer)] ?? "").trim().length < 5) {
       setLoadError("Add a review note of at least 5 characters before saving a decision.");
       return;
     }
-    const evidenceType = evidenceTypes[lawyer.userId];
+    const evidenceType = evidenceTypes[reviewKey(lawyer)];
     if (!evidenceType) {
       setLoadError("Select the source used to review this enrollment.");
       return;
@@ -96,7 +101,7 @@ export default function VerificationAdminPage() {
       setLoadError("A profile can only be approved after checking the State Bar Council roll or receiving direct Council confirmation.");
       return;
     }
-    if ((evidenceReferences[lawyer.userId] ?? "").trim().length < 8) {
+    if ((evidenceReferences[reviewKey(lawyer)] ?? "").trim().length < 8) {
       setLoadError("Add the official source URL or Council reference and date.");
       return;
     }
@@ -109,17 +114,18 @@ export default function VerificationAdminPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           status,
-          note: notes[lawyer.userId] ?? "",
+          expectedRevision: lawyer.reviewedAt ?? lawyer.submittedAt,
+          note: notes[reviewKey(lawyer)] ?? "",
           evidenceType,
-          evidenceReference: evidenceReferences[lawyer.userId] ?? "",
+          evidenceReference: evidenceReferences[reviewKey(lawyer)] ?? "",
         }),
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error ?? "Review could not be saved.");
       if (status === "revoked") setApprovedLawyer(null);
-      setNotes((current) => ({ ...current, [lawyer.userId]: "" }));
-      setEvidenceTypes((current) => ({ ...current, [lawyer.userId]: "" }));
-      setEvidenceReferences((current) => ({ ...current, [lawyer.userId]: "" }));
+      setNotes((current) => ({ ...current, [reviewKey(lawyer)]: "" }));
+      setEvidenceTypes((current) => ({ ...current, [reviewKey(lawyer)]: "" }));
+      setEvidenceReferences((current) => ({ ...current, [reviewKey(lawyer)]: "" }));
       await loadQueue();
     } catch (error) {
       setLoadError(error instanceof Error ? error.message : "Review could not be saved.");
@@ -168,7 +174,7 @@ export default function VerificationAdminPage() {
                 <Button type="submit" variant="outline" disabled={lookingUp || busyId !== null}>Find approved profile</Button>
               </form>
               {(approvedLawyer ? [approvedLawyer, ...pending] : pending).map((lawyer) => (
-                <article key={lawyer.userId} className="rounded-2xl border border-border bg-card p-5 space-y-4">
+                <article key={reviewKey(lawyer)} className="rounded-2xl border border-border bg-card p-5 space-y-4">
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
                       <h3 className="font-semibold">{lawyer.name}</h3>
@@ -182,8 +188,8 @@ export default function VerificationAdminPage() {
                     <label className="block text-sm font-medium" htmlFor={`evidence-type-${lawyer.userId}`}>Review source</label>
                     <select
                       id={`evidence-type-${lawyer.userId}`}
-                      value={evidenceTypes[lawyer.userId] ?? ""}
-                      onChange={(event) => setEvidenceTypes((current) => ({ ...current, [lawyer.userId]: event.target.value as EvidenceType | "" }))}
+                      value={evidenceTypes[reviewKey(lawyer)] ?? ""}
+                      onChange={(event) => setEvidenceTypes((current) => ({ ...current, [reviewKey(lawyer)]: event.target.value as EvidenceType | "" }))}
                       className="h-10 w-full rounded-md border border-border bg-input px-3 text-sm text-foreground"
                     >
                       <option value="">Choose a review source</option>
@@ -192,8 +198,8 @@ export default function VerificationAdminPage() {
                       <option value="no_public_source">No reliable official source found</option>
                     </select>
                     <Textarea
-                      value={evidenceReferences[lawyer.userId] ?? ""}
-                      onChange={(event) => setEvidenceReferences((current) => ({ ...current, [lawyer.userId]: event.target.value.slice(0, 1000) }))}
+                      value={evidenceReferences[reviewKey(lawyer)] ?? ""}
+                      onChange={(event) => setEvidenceReferences((current) => ({ ...current, [reviewKey(lawyer)]: event.target.value.slice(0, 1000) }))}
                       placeholder="Official source URL or Council reference and date checked. Do not include Aadhaar or private identity documents."
                       className="bg-input border-border min-h-16"
                       maxLength={1000}
@@ -201,8 +207,8 @@ export default function VerificationAdminPage() {
                     />
                   </div>
                   <Textarea
-                    value={notes[lawyer.userId] ?? ""}
-                    onChange={(event) => setNotes((current) => ({ ...current, [lawyer.userId]: event.target.value.slice(0, 1000) }))}
+                    value={notes[reviewKey(lawyer)] ?? ""}
+                    onChange={(event) => setNotes((current) => ({ ...current, [reviewKey(lawyer)]: event.target.value.slice(0, 1000) }))}
                     placeholder="Required reason for this decision"
                     className="bg-input border-border min-h-20"
                     maxLength={1000}
