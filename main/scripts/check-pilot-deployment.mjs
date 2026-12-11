@@ -11,7 +11,7 @@ function request(path, options) {
   return fetch(new URL(path, origin), {
     ...options,
     redirect: "error",
-    signal: AbortSignal.timeout(15_000),
+    signal: AbortSignal.timeout(!localCi && path === "/" ? 120_000 : 15_000),
   });
 }
 
@@ -20,9 +20,10 @@ assert.equal(home.status, 200, "Homepage status");
 assert.match(home.headers.get("content-type") ?? "", /^text\/html\b/i);
 const html = await home.text();
 assert.match(html, /<title>[^<]*Adhikaar\.AI/i, "Homepage title");
-for (const path of ["/auth", "/delete-account"]) {
+for (const path of ["/auth", "/verify-email", "/reset-password", "/delete-account"]) {
   const page = await request(path);
   assert.equal(page.status, 200, `${path} status`);
+  assert.match(page.headers.get("cache-control") ?? "", /\bno-store\b/i, `${path} shell must not be stored`);
   assert.equal(await page.text(), html, `${path} serves the same app shell`);
 }
 
@@ -32,7 +33,7 @@ const bundle = await request(entry);
 assert.equal(bundle.status, 200, "JavaScript entry status");
 assert.match(bundle.headers.get("content-type") ?? "", /javascript/i);
 await bundle.body?.cancel();
-console.log("Homepage, sign-in and account deletion routes, and JavaScript entry are served.");
+console.log("Homepage, account routes, and JavaScript entry are served.");
 
 const health = await request("/api/healthz");
 assert.equal(health.status, 200, "Database readiness");
@@ -43,6 +44,23 @@ const { available, inviteOnly } = await signup.json();
 assert.ok(available === false || (available === true && inviteOnly === true), "Public registration must be closed");
 assert.equal((await request("/api/lawyers")).status, 503, "Lawyer discovery should be gated");
 console.log("Database is ready, public signup is closed, and lawyer discovery is gated.");
+
+const session = await request("/api/auth/me");
+assert.equal(session.status, 401, "Session endpoint requires authentication");
+assert.match(session.headers.get("cache-control") ?? "", /\bno-store\b/i, "Session response must not be stored");
+assert.equal(session.headers.has("set-cookie"), false, "Anonymous session checks must not create a cookie");
+if (!localCi) {
+  assert.match(home.headers.get("strict-transport-security") ?? "", /\bmax-age=[1-9]\d*/i, "Public pilot must advertise HSTS");
+}
+const originlessLogin = await request("/api/auth/login", { method: "POST" });
+assert.equal(originlessLogin.status, 403, "A state-changing request without an origin must be rejected");
+const wrongOrigin = await request("/api/auth/login", {
+  method: "OPTIONS",
+  headers: { Origin: "https://untrusted.invalid", "Access-Control-Request-Method": "POST" },
+});
+assert.ok(!wrongOrigin.ok, "Untrusted origin preflight must fail");
+assert.equal(wrongOrigin.headers.has("access-control-allow-origin"), false, "Untrusted origin must not receive CORS access");
+console.log("Anonymous session access, cache headers, and cross-origin restrictions passed.");
 
 for (const nativeOrigin of ["https://localhost", "capacitor://localhost"]) {
   const preflight = await request("/api/auth/login", {
