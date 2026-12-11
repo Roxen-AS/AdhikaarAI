@@ -21,6 +21,11 @@ import { pool } from "@workspace/db";
 import router from "./routes";
 import { logger } from "./lib/logger";
 
+pool.on("error", (error: NodeJS.ErrnoException) => {
+  // pg removes the failed idle connection and opens a new one when needed.
+  logger.warn({ code: error.code }, "Idle PostgreSQL connection closed unexpectedly");
+});
+
 const PgSession = connectPgSimple(session);
 
 const app: Express = express();
