@@ -84,12 +84,35 @@ router.get("/support/mine", async (req, res): Promise<void> => {
 router.post("/support", async (req, res): Promise<void> => {
   const userId = requireAuth(req, res);
   if (!userId) return;
-  const { category, subject, description } = req.body ?? {};
+  const { category, subject, description, submissionId } = req.body ?? {};
   if (typeof category !== "string" || !CATEGORIES.has(category)
     || !isPlainText(subject, 4, 120) || !isPlainText(description, 20, 4000)) {
     res.status(400).json({ error: "Choose a request type, use a 4–120 character subject, and describe the issue in 20–4,000 characters." });
     return;
   }
+  if (submissionId !== undefined && (typeof submissionId !== "string" || !UUID_PATTERN.test(submissionId))) {
+    res.status(400).json({ error: "Invalid support submission ID." });
+    return;
+  }
+  const requestId: string = submissionId?.toLowerCase() ?? randomUUID();
+  const reference = `ADH-${requestId.slice(0, 8).toUpperCase()}`;
+  const returnExisting = async () => {
+    const [existing] = await db.select({
+      category: supportRequests.category,
+      subject: supportRequests.subject,
+      description: supportRequests.description,
+      status: supportRequests.status,
+      acknowledgedAt: supportRequests.acknowledgedAt,
+    }).from(supportRequests).where(and(eq(supportRequests.id, requestId), eq(supportRequests.userId, userId)));
+    if (!existing) return false;
+    if (existing.category !== category || existing.subject !== subject.trim() || existing.description !== description.trim()) {
+      res.status(409).json({ error: "This submission ID was already used for a different request." });
+    } else {
+      res.json({ id: requestId, reference, status: existing.status, acknowledgedAt: existing.acknowledgedAt });
+    }
+    return true;
+  };
+
   if (process.env.NODE_ENV === "production"
     && (!supportInboxAddress() || !isAuthEmailConfigured())) {
     res.status(503).json({ error: "In-app support is not accepting requests until a monitored inbox and transactional email are configured. Use the published support contact instead." });
@@ -103,16 +126,16 @@ router.post("/support", async (req, res): Promise<void> => {
       res.status(403).json({ error: "Verify your account email before submitting an in-app support request." });
       return;
     }
+    if (submissionId && await returnExisting()) return;
     const clientIp = req.ip ?? req.socket?.remoteAddress ?? "unknown";
     if (await enforceRateLimits(req, res, [
       { scope: "support:create:user", identifier: String(userId), maxAttempts: 5, windowSeconds: 86_400 },
       { scope: "support:create:ip", identifier: clientIp, maxAttempts: 20, windowSeconds: 86_400 },
     ])) return;
 
-    const requestId = randomUUID();
     const now = new Date();
-    await db.transaction(async (tx) => {
-      await tx.insert(supportRequests).values({
+    const created = await db.transaction(async (tx) => {
+      const [inserted] = await tx.insert(supportRequests).values({
         id: requestId,
         userId,
         category,
@@ -122,7 +145,8 @@ router.post("/support", async (req, res): Promise<void> => {
         acknowledgedAt: now,
         createdAt: now,
         updatedAt: now,
-      });
+      }).onConflictDoNothing({ target: supportRequests.id }).returning({ id: supportRequests.id });
+      if (!inserted) return false;
       await tx.insert(supportRequestEvents).values({
         requestId,
         actorUserId: userId,
@@ -131,11 +155,15 @@ router.post("/support", async (req, res): Promise<void> => {
         publicMessage: "Your request was received and is awaiting review.",
         createdAt: now,
       });
+      return true;
     });
+    if (!created) {
+      if (!await returnExisting()) res.status(409).json({ error: "This submission ID is already in use." });
+      return;
+    }
 
     const inbox = supportInboxAddress();
     if (inbox) {
-      const reference = `ADH-${requestId.slice(0, 8).toUpperCase()}`;
       const notification = {
         subject: `New Adhikaar.AI support request ${reference}`,
         text: `A support request was submitted. Reference: ${reference}. Sign in to the Adhikaar.AI platform staff queue to review it. The request text is not included in this notification.`,
@@ -148,7 +176,7 @@ router.post("/support", async (req, res): Promise<void> => {
       if (staffEmail.status === "rejected") req.log.error({ requestId }, "Support staff notification failed");
       if (receipt.status === "rejected") req.log.error({ requestId }, "Support receipt email failed");
     }
-    res.status(201).json({ id: requestId, reference: `ADH-${requestId.slice(0, 8).toUpperCase()}`, status: "open", acknowledgedAt: now });
+    res.status(201).json({ id: requestId, reference, status: "open", acknowledgedAt: now });
   } catch (err) {
     req.log.error({ err, userId }, "Support request submission failed");
     res.status(500).json({ error: "Your request could not be saved. Please try again or use the published support contact." });

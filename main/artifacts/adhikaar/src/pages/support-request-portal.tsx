@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "wouter";
 import { Loader2, RefreshCw, Send, ShieldCheck } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
@@ -61,6 +61,7 @@ export default function SupportRequestPortal() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const lastSubmission = useRef<{ payload: string; id: string } | null>(null);
 
   const loadRequests = useCallback(async () => {
     if (!user) return;
@@ -83,18 +84,24 @@ export default function SupportRequestPortal() {
 
   const submit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (!user || submitting) return;
     setSubmitting(true);
     setError("");
     setNotice("");
     try {
+      const payload = JSON.stringify([user.id, category, subject.trim(), description.trim()]);
+      if (lastSubmission.current?.payload !== payload) {
+        lastSubmission.current = { payload, id: crypto.randomUUID() };
+      }
       const response = await fetch("/api/support", {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ category, subject, description }),
+        body: JSON.stringify({ category, subject, description, submissionId: lastSubmission.current.id }),
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error ?? "Your request could not be submitted.");
+      lastSubmission.current = null;
       setSubject("");
       setDescription("");
       setNotice(`Request ${data.reference} received. You can track its status below.`);
