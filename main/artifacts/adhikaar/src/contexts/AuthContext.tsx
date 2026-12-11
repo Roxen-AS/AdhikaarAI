@@ -105,12 +105,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const onPageShow = (event: PageTransitionEvent) => {
       if (event.persisted) void loadSession(true);
     };
+    const onOnline = () => { if (document.visibilityState === "visible") void loadSession(false); };
     window.addEventListener("storage", onSessionChange);
+    window.addEventListener("online", onOnline);
     window.addEventListener("pageshow", onPageShow);
     document.addEventListener("visibilitychange", onVisible);
     void loadSession(true);
     return () => {
       window.removeEventListener("storage", onSessionChange);
+      window.removeEventListener("online", onOnline);
       window.removeEventListener("pageshow", onPageShow);
       document.removeEventListener("visibilitychange", onVisible);
       sessionCheck.current?.abort();
