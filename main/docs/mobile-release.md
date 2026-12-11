@@ -14,6 +14,8 @@ iOS uses `WKWebView`, where third-party cookie behavior needs explicit validatio
 
 ## Before store submission
 
+Once the workflow is on the default branch and staging has a working HTTPS API, run **Production build** from GitHub Actions and enter that origin as `android_api_origin`. Download `adhikaar-android-staging` from the successful run for device testing. The artifact is debug-signed and expires after seven days. The API origin is public build configuration. Keep credentials in the API environment.
+
 - Confirm `com.roxenas.adhikaarai` is an identifier you control. App Store Connect and Play Console identifiers cannot be casually changed after publishing.
 - Replace or verify app icons, splash assets, display name, privacy URL, support URL, screenshots, age/content ratings, and store listing metadata.
 - Configure signing, package ownership, reviewer/demo accounts, and production API/CORS settings.
