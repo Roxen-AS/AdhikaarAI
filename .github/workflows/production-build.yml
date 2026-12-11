@@ -68,6 +68,7 @@ jobs:
           SERVE_WEB_APP: 'true'
           SESSION_SECRET: local-ci-only
           RENDER_EXTERNAL_HOSTNAME: pilot.invalid
+          RENDER_GIT_COMMIT: ${{ github.sha }}
           LEGAL_DOCUMENTS_FINALIZED: 'false'
           PUBLIC_SIGNUP_ENABLED: 'false'
           LAWYER_DIRECTORY_ENABLED: 'false'
@@ -86,7 +87,7 @@ jobs:
           corepack pnpm --filter @workspace/db migration:apply
           corepack pnpm --filter @workspace/db migration:apply
           node lib/db/src/migration-status.mjs --require-current
-          node scripts/check-pilot-deployment.mjs "$base"
+          node scripts/check-pilot-deployment.mjs "$base" "$RENDER_GIT_COMMIT"
           body='{"password":synthetic-body-marker}'
           status="$(curl --silent --show-error -o body-error.json -w '%{http_code}' \
             -H 'Origin: https://pilot.invalid' -H 'Content-Type: application/json' \

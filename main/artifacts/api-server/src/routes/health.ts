@@ -30,6 +30,7 @@ import {
 import { logger } from "../lib/logger";
 
 const router: IRouter = Router();
+const releaseCommit = process.env.RENDER_GIT_COMMIT?.toLowerCase();
 
 // Read-only readiness check against the schema the current API build uses.
 // Do not auto-apply DDL during startup or health checks.
@@ -86,6 +87,9 @@ router.get("/healthz", async (_req, res) => {
       return;
     }
     const data = HealthCheckResponse.parse({ status: "ok" });
+    if (releaseCommit && /^[a-f0-9]{40}$/.test(releaseCommit)) {
+      res.setHeader("X-Adhikaar-Commit", releaseCommit);
+    }
     res.json(data);
   } catch (err) {
     logger.warn({ err }, "Readiness check failed");

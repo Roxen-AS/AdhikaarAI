@@ -24,7 +24,7 @@ Review [data-retention-operations.md](./data-retention-operations.md) before onb
 
 ## Verify the staging release
 
-From the app workspace, run `node scripts/check-pilot-deployment.mjs https://your-staging-host` after deploying. The read-only check verifies the app shell, JavaScript bundle, database readiness, pilot signup and lawyer discovery gates, anonymous session and cache behavior, blocked foreign origins, and Android and iOS login preflights. The first HTTPS request allows up to two minutes for a cold start; later checks use 15-second deadlines. Run device sign-in and email delivery checks separately.
+From the app workspace, run `node scripts/check-pilot-deployment.mjs https://your-staging-host` after deploying. Add the intended full Git commit SHA as a second argument to require the health response to report that exact Render revision. The read-only check verifies the app shell, JavaScript bundle, database readiness, pilot signup and lawyer discovery gates, anonymous session and cache behavior, blocked foreign origins, and Android and iOS login preflights. The first HTTPS request allows up to two minutes for a cold start; later checks use 15-second deadlines. Run device sign-in and email delivery checks separately.
 
 The Blueprint starts with public signup closed. After the legal, support, and verification email settings are ready, generate one random code for each tester on a trusted machine:
 
