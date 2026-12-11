@@ -81,6 +81,13 @@ jobs:
           corepack pnpm --filter @workspace/db migration:apply
           corepack pnpm --filter @workspace/db migration:apply
           node scripts/check-pilot-deployment.mjs "$base"
+          body='{"password":synthetic-body-marker}'
+          status="$(curl --silent --show-error -o body-error.json -w '%{http_code}' \
+            -H 'Origin: https://pilot.invalid' -H 'Content-Type: application/json' \
+            --data "$body" "$base/api/auth/login")"
+          test "$status" = 400
+          test "$(cat body-error.json)" = '{"error":"Invalid request body."}'
+          if grep -q 'synthetic-body-marker' smoke-server.log; then exit 1; fi
 
   android:
     runs-on: ubuntu-24.04

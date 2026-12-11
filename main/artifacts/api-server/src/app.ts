@@ -9,7 +9,7 @@ declare module "express-session" {
   }
 }
 
-import express, { type Express } from "express";
+import express, { type ErrorRequestHandler, type Express } from "express";
 import path from "node:path";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -107,6 +107,26 @@ app.use((req, res, next) => {
 
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
+
+const handleBodyError: ErrorRequestHandler = (error, _req, res, _next) => {
+  // Parser errors can contain excerpts or copies of the submitted body.
+  res.setHeader("Cache-Control", "no-store");
+  switch (error.status) {
+    case 400:
+      res.status(400).json({ error: "Invalid request body." });
+      return;
+    case 413:
+      res.status(413).json({ error: "Request body is too large." });
+      return;
+    case 415:
+      res.status(415).json({ error: "Unsupported request body encoding." });
+      return;
+    default:
+      logger.error("Request body parser failed unexpectedly");
+      res.status(500).json({ error: "Could not read the request body." });
+  }
+};
+app.use(handleBodyError);
 
 app.use(
   session({
