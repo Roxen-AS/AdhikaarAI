@@ -9,6 +9,10 @@ if ((!localCi && origin.protocol !== "https:") || origin.username || origin.pass
 
 const testEmail = process.env.PILOT_SMOKE_EMAIL;
 const testPassword = process.env.PILOT_SMOKE_PASSWORD;
+const testRole = process.env.PILOT_SMOKE_ROLE ?? "citizen";
+if (testRole !== "citizen" && testRole !== "lawyer") {
+  throw new Error("PILOT_SMOKE_ROLE must be citizen or lawyer.");
+}
 if (Boolean(testEmail) !== Boolean(testPassword)) {
   throw new Error("Set both PILOT_SMOKE_EMAIL and PILOT_SMOKE_PASSWORD to test a disposable staging account.");
 }
@@ -105,29 +109,39 @@ if (testEmail && testPassword) {
     assert.ok(/;\s*SameSite=None(?:;|$)/i.test(sessionCookie), "Session cookie supports the native app origins");
     const me = await request("/api/auth/me", { headers: { Cookie: cookie } });
     assert.equal(me.status, 200, "Session is recognized");
-    assert.ok((await me.json()).email === testEmail.trim().toLowerCase(), "Session belongs to the test account");
+    const account = await me.json();
+    assert.ok(account.email === testEmail.trim().toLowerCase(), "Session belongs to the test account");
+    assert.equal(account.role, testRole, "Session belongs to the expected account role");
+    assert.ok(!account.isPlatformAdmin, "Use a disposable account without staff permissions");
     const plans = await request("/api/plans/me", { headers: { Cookie: cookie } });
     assert.equal(plans.status, 200, "Account can load plan details");
     const plan = await plans.json();
+    assert.equal(plan.role, testRole, "Plan belongs to the expected account role");
     assert.equal(plan.currentPlan, "free", "Test account is on Free");
     assert.equal(plan.upgradeAvailable, false, "Paid upgrades are disabled");
     const verification = await request("/api/verification/status", { headers: { Cookie: cookie } });
     assert.equal(verification.status, 200, "Account can load verification status");
     const verificationState = await verification.json();
-    assert.equal(verificationState.role, "citizen", "Use a disposable citizen account for this check");
-    assert.equal(verificationState.status, "unverified", "Disposable account has no identity verification");
-    assert.equal(verificationState.available, false, "Aadhaar verification is disabled");
-    for (const path of [
-      "/api/verification/citizen/start",
-      "/api/wallet/topup",
-      "/api/wallet/withdraw",
-      "/api/wallet/pay-consultation",
+    assert.equal(verificationState.role, testRole, "Verification status belongs to the expected account role");
+    assert.equal(verificationState.status, "unverified", "Use a disposable account with no identity or enrollment verification");
+    if (testRole === "citizen") {
+      assert.equal(verificationState.available, false, "Aadhaar verification is disabled");
+    }
+    const reviewQueue = await request("/api/verification/lawyers/pending", { headers: { Cookie: cookie } });
+    assert.equal(reviewQueue.status, 403, "Only staff can access the enrollment review queue");
+    await reviewQueue.body?.cancel();
+    for (const [path, expectedStatus] of [
+      ["/api/verification/citizen/start", testRole === "citizen" ? 503 : 403],
+      ...testRole === "citizen" ? [["/api/verification/lawyer/submit", 403]] : [],
+      ["/api/wallet/topup", 503],
+      ["/api/wallet/withdraw", 503],
+      ["/api/wallet/pay-consultation", 503],
     ]) {
       const response = await request(path, {
         method: "POST",
         headers: { Origin: origin.origin, Cookie: cookie },
       });
-      assert.equal(response.status, 503, `${path} is disabled during the pilot`);
+      assert.equal(response.status, expectedStatus, `${path} respects the role and pilot restrictions`);
       await response.body?.cancel();
     }
   } finally {
