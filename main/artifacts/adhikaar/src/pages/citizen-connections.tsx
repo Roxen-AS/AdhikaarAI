@@ -109,7 +109,7 @@ export default function CitizenConnections() {
                 {messageHistoryError && <Button variant="link" onClick={retryMessages}>Couldn’t load messages. Retry</Button>}
                 {hasOlderMessages && <Button variant="link" disabled={loadingOlderMessages} onClick={loadOlderMessages}>{loadingOlderMessages ? "Loading older messages…" : "Load older messages"}</Button>}
                 {messages.map(msg => (
-                  <div key={msg.id} className={`flex ${msg.senderId === user?.id ? "justify-end" : "justify-start"}`}>
+                  <div key={msg.id} data-message-id={msg.id} className={`flex ${msg.senderId === user?.id ? "justify-end" : "justify-start"}`}>
                     <div className={`max-w-[75%] px-4 py-2.5 rounded-2xl text-sm leading-relaxed ${msg.senderId === user?.id ? "bg-primary text-primary-foreground rounded-tr-sm" : "bg-card border border-border rounded-tl-sm"}`}>
                       {msg.content}
                       {msg.flagged && <p className="text-[10px] opacity-60 mt-1">⚠ Some content was removed</p>}

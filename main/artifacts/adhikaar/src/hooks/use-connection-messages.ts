@@ -98,14 +98,26 @@ export function useConnectionMessages(
   const msgInput = connectionId === undefined ? "" : drafts[connectionId] ?? "";
   const viewportRef = useRef<HTMLDivElement>(null);
   const followLatest = useRef(true);
+  const olderAnchor = useRef<{ viewport: HTMLDivElement; message: HTMLElement; firstId: number; offset: number } | null>(null);
 
   useLayoutEffect(() => {
     followLatest.current = true;
+    olderAnchor.current = null;
   }, [userId, connectionId, active]);
 
   useLayoutEffect(() => {
     const viewport = viewportRef.current;
-    if (active && viewport && followLatest.current) viewport.scrollTop = viewport.scrollHeight;
+    if (!active || !viewport) return;
+    const anchor = olderAnchor.current;
+    if (anchor?.viewport === viewport && history.data?.messages[0]?.id !== anchor.firstId) {
+      olderAnchor.current = null;
+      if (viewport.contains(anchor.message)) {
+        const offset = anchor.message.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+        viewport.scrollTop += offset - anchor.offset;
+      }
+      return;
+    }
+    if (followLatest.current) viewport.scrollTop = viewport.scrollHeight;
   }, [userId, connectionId, active, history.data]);
 
   const onViewportScroll: UIEventHandler<HTMLDivElement> = ({ currentTarget }) => {
@@ -123,6 +135,12 @@ export function useConnectionMessages(
     loadingOlderMessages: loadOlder.isPending,
     loadOlderMessages: () => {
       if (connectionId !== undefined && before != null && !loadOlder.isPending) {
+        const viewport = viewportRef.current;
+        const message = viewport?.querySelector<HTMLElement>(`[data-message-id="${before}"]`);
+        olderAnchor.current = viewport && message ? {
+          viewport, message, firstId: before,
+          offset: message.getBoundingClientRect().top - viewport.getBoundingClientRect().top,
+        } : null;
         followLatest.current = false;
         loadOlder.mutate({ id: connectionId, cursor: before });
       }
