@@ -2,7 +2,7 @@
 
 The repository includes a Render Blueprint at `render.yaml`. It builds the existing Adhikaar.AI UI and API into one service, so browser sessions stay same-origin. It uses the existing Neon PostgreSQL database and the S3-compatible object-storage adapter.
 
-The Blueprint runs a frozen install with the pnpm version pinned in `package.json`. It keeps build-time dependencies available while the service environment uses `NODE_ENV=production`, then starts the compiled API with Node. Confirm the first deploy on Render from the intended Git branch before sharing the pilot URL.
+The Blueprint runs a frozen install with the pnpm version pinned in `package.json`. It keeps build-time dependencies available while the service environment uses `NODE_ENV=production`, then starts the compiled API with Node. The staging service uses Singapore to match the selected Neon region. Service auto-deploy is off so later releases can apply database migrations before manually deploying the matching commit. Confirm the first deploy on Render from the intended Git branch before sharing the pilot URL.
 
 ## Create the pilot
 
