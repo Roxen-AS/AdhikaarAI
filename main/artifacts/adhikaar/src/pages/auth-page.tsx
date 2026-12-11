@@ -33,13 +33,24 @@ export default function AuthPage() {
   const [inviteOnly, setInviteOnly] = useState(false);
   const [invitationCode, setInvitationCode] = useState("");
   const [signupStatusMessage, setSignupStatusMessage] = useState("Checking account setup…");
+  const [checkingSignup, setCheckingSignup] = useState(true);
+  const [signupCheckAttempt, setSignupCheckAttempt] = useState(0);
   const { login } = useAuth();
   const [, setLocation] = useLocation();
   const { toast } = useToast();
 
   useEffect(() => {
+    if (tab !== "signup" || forgotPassword || resendMode) return;
     let active = true;
-    fetch("/api/auth/signup-status", { credentials: "include" })
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 12_000);
+    setCheckingSignup(true);
+    setSignupAvailable(false);
+    setSignupStatusMessage("Checking account setup…");
+    fetch("/api/auth/signup-status", {
+      credentials: "include",
+      signal: controller.signal,
+    })
       .then(async (response) => {
         if (!response.ok) throw new Error("Signup availability is unavailable");
         return response.json() as Promise<{ available: boolean; message: string | null; inviteOnly?: boolean }>;
@@ -53,10 +64,18 @@ export default function AuthPage() {
       .catch(() => {
         if (!active) return;
         setSignupAvailable(false);
-        setSignupStatusMessage("We could not confirm that account creation is available. Please try again later.");
+        setSignupStatusMessage("We couldn’t check whether account creation is available.");
+      })
+      .finally(() => {
+        window.clearTimeout(timeout);
+        if (active) setCheckingSignup(false);
       });
-    return () => { active = false; };
-  }, []);
+    return () => {
+      active = false;
+      window.clearTimeout(timeout);
+      controller.abort();
+    };
+  }, [tab, forgotPassword, resendMode, signupCheckAttempt]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -213,8 +232,11 @@ export default function AuthPage() {
               </div>
             )}
 
-            {!forgotPassword && tab === "signup" && !signupAvailable && (
-              <p role="status" className="rounded-lg border border-border bg-background/60 p-3 text-sm text-muted-foreground">{signupStatusMessage}</p>
+            {!forgotPassword && !resendMode && tab === "signup" && !signupAvailable && (
+              <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-background/60 p-3 text-sm text-muted-foreground">
+                <p role="status">{signupStatusMessage}</p>
+                {!checkingSignup && <Button type="button" size="sm" variant="outline" onClick={() => setSignupCheckAttempt(attempt => attempt + 1)}>Check again</Button>}
+              </div>
             )}
             {!forgotPassword && !resendMode && tab === "signup" && signupAvailable && inviteOnly && (
               <div className="space-y-1.5">
