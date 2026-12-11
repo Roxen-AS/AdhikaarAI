@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
 export default function ResetPasswordPage() {
-  const [token, setToken] = useState("");
+  const [token, setToken] = useState<string | null>(null);
   const tokenRead = useRef(false);
   const [password, setPassword] = useState("");
   const [confirmation, setConfirmation] = useState("");
@@ -17,12 +17,14 @@ export default function ResetPasswordPage() {
   useEffect(() => {
     if (tokenRead.current) return;
     tokenRead.current = true;
-    setToken(window.location.hash.slice(1));
+    const linkToken = window.location.hash.slice(1);
+    setToken(/^[A-Za-z0-9_-]{32,128}$/.test(linkToken) ? linkToken : "");
     window.history.replaceState(null, "", window.location.pathname);
   }, []);
 
   const resetPassword = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (!token || submitting) return;
     setError("");
     if (password !== confirmation) {
       setError("The passwords do not match.");
@@ -37,6 +39,10 @@ export default function ResetPasswordPage() {
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) {
+        if (response.status === 400 && data.invalidResetLink === true) {
+          setToken("");
+          return;
+        }
         setError(data.error ?? "Could not reset your password.");
         return;
       }
@@ -61,10 +67,12 @@ export default function ResetPasswordPage() {
             <p role="status" className="text-sm text-primary">Your password has been reset. Sign in with your new password.</p>
             <Button asChild className="w-full bg-primary text-primary-foreground"><Link href="/auth">Continue to sign in</Link></Button>
           </div>
+        ) : token === null ? (
+          <p role="status" className="text-center text-sm text-muted-foreground">Checking reset link…</p>
         ) : !token ? (
           <div className="space-y-4 text-center">
             <p className="text-sm text-muted-foreground flex items-center justify-center gap-2"><ShieldAlert className="h-4 w-4" /> This reset link is missing or expired.</p>
-            <Button asChild variant="outline" className="w-full"><Link href="/auth">Request another link</Link></Button>
+            <Button asChild variant="outline" className="w-full"><Link href="/auth?action=request-password-reset">Request another link</Link></Button>
           </div>
         ) : (
           <form onSubmit={resetPassword} className="space-y-4">

@@ -415,7 +415,7 @@ router.post("/auth/password-reset", async (req, res): Promise<void> => {
     return;
   }
   if (token.length < 32 || token.length > 128) {
-    res.status(400).json({ error: "This reset link is invalid or expired. Request a new one." });
+    res.status(400).json({ invalidResetLink: true, error: "This reset link is invalid or expired. Request a new one." });
     return;
   }
   try {
@@ -442,7 +442,7 @@ router.post("/auth/password-reset", async (req, res): Promise<void> => {
       return true;
     });
     if (!reset) {
-      res.status(400).json({ error: "This reset link is invalid or expired. Request a new one." });
+      res.status(400).json({ invalidResetLink: true, error: "This reset link is invalid or expired. Request a new one." });
       return;
     }
     res.json({ reset: true });
