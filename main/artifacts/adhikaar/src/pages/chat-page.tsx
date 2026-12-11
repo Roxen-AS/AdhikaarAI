@@ -242,6 +242,7 @@ export default function ChatPage() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [planUsage, setPlanUsage] = useState<PlanUsage | null>(null);
   const [inputValue, setInputValue] = useState("");
+  const [sourceMatchHint, setSourceMatchHint] = useState("");
   const [isStreaming, setIsStreaming] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [, setLocation] = useLocation();
@@ -315,6 +316,7 @@ export default function ChatPage() {
   const handleSendMessage = async (text: string = inputValue) => {
     if (!text.trim() || isStreaming || activeRequest.current || chatPaused) return;
 
+    setSourceMatchHint("");
     const userText = text.trim();
     setInputValue("");
 
@@ -398,7 +400,7 @@ export default function ChatPage() {
           return;
         }
         const requestError = new Error(errorData.error ?? "Failed to send message");
-        requestError.name = response.status < 500 ? "ApiResponseError" : "ApiUnavailableError";
+        requestError.name = response.status === 422 ? "SourceMatchError" : response.status < 500 ? "ApiResponseError" : "ApiUnavailableError";
         throw requestError;
       }
 
@@ -468,7 +470,8 @@ export default function ChatPage() {
       });
     } catch (error) {
       if (activeRequest.current !== request) return;
-      const confirmedFailure = error instanceof Error && ["ApiResponseError", "ApiStreamError"].includes(error.name);
+      const noSourceMatch = error instanceof Error && error.name === "SourceMatchError";
+      const confirmedFailure = noSourceMatch || (error instanceof Error && ["ApiResponseError", "ApiStreamError"].includes(error.name));
       setInputValue(userText);
       if (user) {
         fetch("/api/plans/me", { credentials: "include" })
@@ -476,7 +479,8 @@ export default function ChatPage() {
           .then((data) => { if (data?.monthlyAiRequests) setPlanUsage(data.monthlyAiRequests); })
           .catch(() => undefined);
       }
-      toast({
+      if (noSourceMatch) setSourceMatchHint(error.message);
+      else toast({
         title: request.signal.aborted ? "Answer stopped" : "Error",
         description: request.signal.aborted ? "Your question is back in the composer. Check the conversation before sending again."
           : error instanceof Error && ["ApiResponseError", "ApiStreamError", "ApiUnavailableError"].includes(error.name)
@@ -516,6 +520,7 @@ export default function ChatPage() {
     if (isStreaming) return;
     setCurrentConversationId(null);
     setMessages([]);
+    setSourceMatchHint("");
   };
 
   const handleDeleteConversation = async (
@@ -659,6 +664,7 @@ export default function ChatPage() {
                 }`}
                 onClick={() => {
                   if (isStreaming) return;
+                  setSourceMatchHint("");
                   setCurrentConversationId(conv.id);
                   onSelect?.();
                 }}
@@ -1048,10 +1054,14 @@ export default function ChatPage() {
                   <button className="ml-1 text-primary hover:underline" onClick={() => setLocation("/plans")}>Plans &amp; Usage</button>
                 </p>
               )}
+              {sourceMatchHint && (
+                <p id="source-match-hint" role="status" className="mb-2 rounded-lg border border-border p-3 text-sm text-muted-foreground">{sourceMatchHint}</p>
+              )}
               <div className="flex items-end gap-2 bg-input border border-border rounded-xl px-3 py-2 focus-within:ring-1 focus-within:ring-primary/60 transition-shadow">
                 <Textarea
                   value={inputValue}
                   onChange={(e) => setInputValue(e.target.value)}
+                  aria-describedby={sourceMatchHint ? "source-match-hint" : undefined}
                   onKeyDown={handleKeyDown}
                   placeholder="Ask your legal question..."
                   className="flex-1 min-h-[40px] max-h-[180px] resize-none bg-transparent border-0 shadow-none focus-visible:ring-0 focus-visible:ring-offset-0 text-sm py-1 px-0 placeholder:text-muted-foreground/50"
