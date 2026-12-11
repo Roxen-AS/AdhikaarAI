@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       android_api_origin:
-        description: HTTPS staging API origin for an installable Android test build
+        description: HTTPS staging API origin for Android device and iOS simulator builds
         required: true
         type: string
   push:
@@ -155,13 +155,14 @@ jobs:
         run: corepack pnpm install --frozen-lockfile --prod=false
       - name: Build and sync iOS assets
         env:
-          VITE_API_BASE_URL: https://api.example.com
+          VITE_API_BASE_URL: ${{ inputs.android_api_origin || 'https://api.example.com' }}
         run: |
           node ../../scripts/configure-ios-api-domain.mjs
           corepack pnpm run build
           corepack pnpm exec cap sync ios
           plutil -lint ios/App/App/Info.plist
-          test "$(/usr/libexec/PlistBuddy -c 'Print :WKAppBoundDomains:0' ios/App/App/Info.plist)" = api.example.com
+          expected_host="$(node -p 'new URL(process.env.VITE_API_BASE_URL).hostname')"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :WKAppBoundDomains:0' ios/App/App/Info.plist)" = "$expected_host"
       - name: Compile iPhone simulator app
         run: |
           xcodebuild -version
@@ -169,6 +170,20 @@ jobs:
             -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/adhikaar-ios" \
             CODE_SIGNING_ALLOWED=NO build
           test -f "$RUNNER_TEMP/adhikaar-ios/Build/Products/Debug-iphonesimulator/App.app/public/index.html"
+      - name: Package iOS staging simulator app
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          app="$RUNNER_TEMP/adhikaar-ios/Build/Products/Debug-iphonesimulator/App.app"
+          ditto -c -k --sequesterRsrc --keepParent "$app" "$RUNNER_TEMP/adhikaar-ios-staging-simulator.zip"
+          unzip -tq "$RUNNER_TEMP/adhikaar-ios-staging-simulator.zip"
+      - name: Save iOS staging simulator app
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v6
+        with:
+          name: adhikaar-ios-staging-simulator
+          path: ${{ runner.temp }}/adhikaar-ios-staging-simulator.zip
+          if-no-files-found: error
+          retention-days: 7
       - name: Verify iPhone release archive
         run: |
           archive="$RUNNER_TEMP/Adhikaar.xcarchive"
