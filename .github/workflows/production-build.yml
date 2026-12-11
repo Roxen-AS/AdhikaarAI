@@ -72,15 +72,11 @@ jobs:
           server_pid=$!
           trap 'result=$?; kill "$server_pid" 2>/dev/null || true; if [[ "$result" -ne 0 ]]; then cat smoke-server.log; fi' EXIT
           base="http://127.0.0.1:$PORT"
-          curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 "$base/" > smoke-home.html
-          grep -q 'Adhikaar' smoke-home.html
-          curl --fail --silent --show-error "$base/auth" | cmp smoke-home.html -
+          curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 "$base/" > /dev/null
           test "$(curl --silent --show-error -o /dev/null -w '%{http_code}' "$base/api/healthz")" = 503
           corepack pnpm --filter @workspace/db migration:apply
           corepack pnpm --filter @workspace/db migration:apply
-          curl --fail --silent --show-error "$base/api/healthz" | grep -q '"status":"ok"'
-          curl --fail --silent --show-error "$base/api/auth/signup-status" | grep -q '"available":false'
-          test "$(curl --silent --show-error -o /dev/null -w '%{http_code}' "$base/api/lawyers")" = 503
+          node scripts/check-pilot-deployment.mjs "$base"
 
   android:
     runs-on: ubuntu-24.04
