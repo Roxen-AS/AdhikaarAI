@@ -4,6 +4,8 @@ This workflow is for internal source control. It does not certify that a legal a
 
 ## Before using it
 
+From the app workspace, run `node lib/db/src/ingest-starter-corpus.mjs --dry-run` to check all four bundled Acts without a database. With `DATABASE_URL` pointing to the migrated Neon staging database, run the same command without `--dry-run` to import BNS, BNSS, BSA, and the Consumer Protection Act as drafts. You can rerun the import after a partial failure. The importer recognizes the same source URL and text hash and leaves existing records in their current state.
+
 1. Apply the current Drizzle schema to the intended database after reviewing the migration plan. The workflow needs `legal_sources`, `legal_source_chunks`, `legal_source_reviews`, `users`, and `lawyer_profiles`.
 2. Ingest an official government-hosted source with `lib/db/src/ingest-legal-text.mjs`. Ingestion creates a `draft`; it does not make the source available to answers.
 3. Sign in to a platform administrator account and open `/admin/legal-sources`.
@@ -20,6 +22,8 @@ Before an answer is saved or sent to the user, the API buffers the generated tex
 Only an account marked as platform staff, with the lawyer role and an approved lawyer profile, can activate material. Keep this account limited to a qualified reviewer. The role flags alone are not legal advice or proof of competence; the reviewer must compare the exact text to current authoritative material and record that process.
 
 ## Launch limits
+
+After a qualified reviewer activates the BNS and BNSS sources in staging, use a synthetic account to send each suggested question from the chat homepage. Confirm that the returned source list includes the expected Act and section, then have the reviewer compare the answer with the cited passages. The four expected references are BNSS § 173 for FIR refusal, BNSS § 35 for arrest notice, BNSS § 482 for anticipatory bail, and BNS § 318 for cheating. An isolated engineering check with the bundled texts, synthetic approvals, and a mock model verified retrieval for all four. Live answer accuracy needs its own review.
 
 Active sources require a review less than 90 days old to remain eligible for retrieval in the pilot. The admin queue marks overdue sources as **Review due**. Recheck the official material and record a new decision using the existing activation flow. Archive superseded material promptly when a change is discovered, including changes within the review window.
 
