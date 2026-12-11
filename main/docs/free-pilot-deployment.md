@@ -44,6 +44,8 @@ Set the public legal contact fields at build time for both web and native bundle
 
 ## Optional AI fallback
 
+With the three `AI_FALLBACK_*` connection variables configured locally, run `node scripts/check-ai-fallback.mjs` from the app workspace before enabling fallback. It sends one synthetic prompt and checks authentication and stream completion without printing the provider reply or using a citizen's question. A successful check verifies the API contract. Evaluate the model on reviewed legal sources before serving pilot traffic.
+
 Set `AI_INTEGRATIONS_OPENAI_MODEL` if the primary provider uses a model ID other than the default. To use the Adhikaar model as fallback, first serve it behind an authenticated HTTPS endpoint compatible with streaming OpenAI Chat Completions. Configure `AI_FALLBACK_BASE_URL`, `AI_FALLBACK_API_KEY`, and `AI_FALLBACK_MODEL` in the service environment. Enable `AI_FALLBACK_PRIVACY_REVIEWED=true` after reviewing that endpoint and including it in the Privacy Notice. The main production AI privacy flag also applies. When fallback is configured the primary attempt gets up to 35 seconds, with 60 seconds total across both attempts.
 
 ## Database migrations
