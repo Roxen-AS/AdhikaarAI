@@ -1,41 +1,51 @@
-import { Router, type IRouter, type Request, type Response } from "express";
+import { Router, raw, type IRouter, type Request, type Response } from "express";
+import { and, eq } from "drizzle-orm";
 import { Readable } from "stream";
+import { db, lawyerProfiles, users } from "@workspace/db";
 import { ObjectStorageService, ObjectNotFoundError } from "../lib/objectStorage";
+import { enforceRateLimits } from "./rate-limit";
+import { isLawyerDirectoryEnabled } from "../lib/lawyer-directory-gate";
 
-function parseUploadBody(body: unknown): { name: string; size: number; contentType: string } | null {
-  if (!body || typeof body !== "object") return null;
-  const b = body as Record<string, unknown>;
-  if (typeof b["name"] !== "string" || typeof b["size"] !== "number" || typeof b["contentType"] !== "string") return null;
-  return { name: b["name"], size: b["size"], contentType: b["contentType"] };
-}
+const MAX_PROFILE_IMAGE_BYTES = 5 * 1024 * 1024;
+const ALLOWED_PROFILE_IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 
 const router: IRouter = Router();
 const objectStorageService = new ObjectStorageService();
 
-/**
- * POST /storage/uploads/request-url
- *
- * Request a presigned URL for file upload.
- * The client sends JSON metadata (name, size, contentType) — NOT the file.
- * Then uploads the file directly to the returned presigned URL.
- */
-router.post("/storage/uploads/request-url", async (req: Request, res: Response) => {
-  const parsed = parseUploadBody(req.body);
-  if (!parsed) {
-    res.status(400).json({ error: "Missing or invalid required fields" });
+router.post("/storage/uploads/profile-image", async (req, res, next) => {
+  const userId = req.session?.userId;
+  if (!userId) {
+    res.status(401).json({ error: "Not authenticated" });
+    return;
+  }
+  if (req.session?.userRole !== "lawyer") {
+    res.status(403).json({ error: "Only lawyers can upload profile images" });
     return;
   }
 
+  if (await enforceRateLimits(req, res, [
+    { scope: "storage:profile-image:user", identifier: String(userId), maxAttempts: 10, windowSeconds: 3600 },
+    { scope: "storage:profile-image:ip", identifier: "", maxAttempts: 40, windowSeconds: 3600 },
+  ])) return;
+  next();
+}, raw({ type: [...ALLOWED_PROFILE_IMAGE_TYPES], limit: MAX_PROFILE_IMAGE_BYTES, inflate: false }), async (req, res) => {
+  const contentType = req.get("Content-Type")?.split(";", 1)[0].trim().toLowerCase();
+  if (!contentType || !ALLOWED_PROFILE_IMAGE_TYPES.has(contentType) || !Buffer.isBuffer(req.body) || !req.body.length) {
+    res.status(400).json({ error: "Profile images must be JPEG, PNG, or WebP and no larger than 5 MB" });
+    return;
+  }
   try {
-    const { name, size, contentType } = parsed;
-
-    const uploadURL = await objectStorageService.getObjectEntityUploadURL();
-    const objectPath = objectStorageService.normalizeObjectEntityPath(uploadURL);
-
-    res.json({ uploadURL, objectPath, metadata: { name, size, contentType } });
+    const userId = req.session.userId!;
+    const objectPath = await db.transaction(async (tx) => {
+      const [account] = await tx.select({ role: users.role }).from(users).where(eq(users.id, userId)).for("update");
+      if (account?.role !== "lawyer") return null;
+      return objectStorageService.storeLawyerProfileUpload(userId, contentType, req.body);
+    });
+    if (!objectPath) { res.status(401).json({ error: "Lawyer account is unavailable" }); return; }
+    res.status(201).json({ objectPath });
   } catch (error) {
-    req.log.error({ err: error }, "Error generating upload URL");
-    res.status(500).json({ error: "Failed to generate upload URL" });
+    req.log.error({ err: error }, "Error storing profile upload");
+    res.status(500).json({ error: "Failed to upload profile photo" });
   }
 });
 
@@ -81,31 +91,38 @@ router.get("/storage/public-objects/*filePath", async (req: Request, res: Respon
  * be protected with authentication or ACL checks based on the use case.
  */
 router.get("/storage/objects/*path", async (req: Request, res: Response) => {
+  const userId = req.session?.userId;
+  if (!userId) {
+    res.status(401).json({ error: "Not authenticated" });
+    return;
+  }
+
   try {
     const raw = req.params.path;
     const wildcardPath = Array.isArray(raw) ? raw.join("/") : raw;
+    const isOwner = wildcardPath.startsWith(`uploads/${userId}/`);
+    const profileImagePath = `/api/storage/objects/${wildcardPath}`;
+
+    if (!isOwner) {
+      if (!isLawyerDirectoryEnabled()) { res.status(403).json({ error: "Forbidden" }); return; }
+      const [publicProfileImage] = await db
+        .select({ id: lawyerProfiles.id })
+        .from(lawyerProfiles)
+        .where(and(eq(lawyerProfiles.profilePicUrl, profileImagePath), eq(lawyerProfiles.verified, true)));
+      if (!publicProfileImage) {
+        res.status(403).json({ error: "Forbidden" });
+        return;
+      }
+    }
+
     const objectPath = `/objects/${wildcardPath}`;
     const objectFile = await objectStorageService.getObjectEntityFile(objectPath);
-
-    // --- Protected route example (uncomment when using replit-auth) ---
-    // if (!req.isAuthenticated()) {
-    //   res.status(401).json({ error: "Unauthorized" });
-    //   return;
-    // }
-    // const canAccess = await objectStorageService.canAccessObjectEntity({
-    //   userId: req.user.id,
-    //   objectFile,
-    //   requestedPermission: ObjectPermission.READ,
-    // });
-    // if (!canAccess) {
-    //   res.status(403).json({ error: "Forbidden" });
-    //   return;
-    // }
 
     const response = await objectStorageService.downloadObject(objectFile);
 
     res.status(response.status);
     response.headers.forEach((value, key) => res.setHeader(key, value));
+    res.setHeader("Cache-Control", "no-store");
 
     if (response.body) {
       const nodeStream = Readable.fromWeb(response.body as ReadableStream<Uint8Array>);

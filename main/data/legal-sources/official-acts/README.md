@@ -1,0 +1,21 @@
+# Official legal source intake
+
+This directory stores source PDFs, extracted text, and manifest records for legal-answer retrieval. The PDFs are official Ministry of Home Affairs copies of the Bharatiya Nyaya Sanhita (BNS), Bharatiya Nagarik Suraksha Sanhita (BNSS), and Bharatiya Sakshya Adhiniyam (BSA), all 2023 Acts. The MHA page is [New Criminal Laws](https://www.mha.gov.in/en/commoncontent/new-criminal-laws). These copies were published 1 April 2024 and reproduce the Acts as enacted on 25 December 2023; they are not consolidated current law. Later amendments, commencement notifications, State rules, and applicability must be checked separately.
+
+The source PDFs and extracted UTF-8 text are staged for review. Extraction completed for 102 BNS pages, 249 BNSS pages, and 47 BSA pages with no empty or unusually short pages. This is a completeness check, not legal verification: PDF text can be reordered or corrupted even when every page yields text. The BNSS PDF has a pypdf cross-reference warning and requires particular visual comparison. Do not activate these sources or present them as reviewed legal advice until a qualified Indian legal reviewer compares the extracted text with the PDFs and verifies subsequent law.
+
+## Fetching and staging an Act
+
+The Consumer Protection Act, 2019 is also staged for review. The Department of Consumer Affairs hosts the Gazette copy and lists its corrigendum, commencement notifications, and related rules separately on its [Consumer Protection Acts page](https://consumeraffairs.gov.in/pages/consumer-protection-acts). Extraction covered 40 pages with no empty or short pages. Ingestion dry run produced 153 draft chunks. Check the extracted text and the separate official materials before activation.
+
+1. The pinned original PDFs are stored beside the manifests. To fetch a later version, run `node lib/db/src/download-official-act.mjs data/legal-sources/official-acts/<act>.manifest.json`. The script accepts allowlisted HTTPS Indian government hosts, validates redirects, PDF signature and size, prints a SHA-256 digest, and refuses to overwrite an existing file.
+2. Re-extract a PDF with `python lib/db/src/extract-official-act-pdf.py <pdf> <text-output> --expected-pages <count> --title "<expected Act title>"`. Preserve page markers and inspect the conversion for missing/reordered text, tables, footnotes, and section headings. Current text files were extracted with pypdf.
+3. Confirm the exact document/version/date in the manifest's `sourceAsOf` field. These are Acts as enacted; do not describe them as current consolidated law. Add amendments, commencement notifications, and relevant State rules as separately sourced documents where required.
+4. Run `node lib/db/src/ingest-legal-text.mjs <manifest.json> <official-text.txt>` with `DATABASE_URL` set. The importer validates the Indian government URL, requires a substantial text file, hashes it, makes bounded chunks while retaining section labels, and inserts it as `draft`.
+5. A qualified legal reviewer must compare the converted text against the official PDF and check amendments, commencement, and applicability before approving a version. Record the reviewer account, review timestamp, exact `content_sha256` reviewed, and a non-empty review note before setting the source to `active`. Retrieval requires all of these fields, the reviewed hash to match the ingested content hash, and the reviewer account to remain an authorized platform administrator; setting `status = 'active'` by itself is insufficient. Re-review any changed source version.
+
+The seed corpus is intentionally narrow. A qualified legal reviewer must define and verify broader Act, amendment, notification, case-law, and State-specific coverage before the product presents answers as sourced across those topics.
+
+## Case-law gate
+
+The staged corpus contains statutes and no reviewed judgments. The answer prompt requires a retrieved reviewed source that identifies a judgment and supports its holding before the model may cite or summarize it. Case cards confined to the opt-in local demo are illustrative. Before adding case cards to live chat, each judgment needs an authoritative source, reviewed text, source/version hash, reviewer and review date, and a check for subsequent treatment.

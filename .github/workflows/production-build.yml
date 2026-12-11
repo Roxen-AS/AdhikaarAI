@@ -1,0 +1,210 @@
+name: Production build
+
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      android_api_origin:
+        description: HTTPS staging API origin for Android device and iOS simulator builds
+        required: true
+        type: string
+  push:
+    branches: [main]
+
+concurrency:
+  group: production-build-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: adhikaar_ci
+          POSTGRES_PASSWORD: local-ci-only
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    defaults:
+      run:
+        working-directory: main
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24.21.0'
+      - name: Install locked dependencies
+        run: corepack pnpm install --frozen-lockfile --prod=false
+      - name: Verify the staging API before packaging
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          STAGING_API_ORIGIN: ${{ inputs.android_api_origin }}
+        run: node scripts/check-pilot-deployment.mjs "$STAGING_API_ORIGIN" "$GITHUB_SHA"
+      - name: Check TypeScript
+        run: |
+          corepack pnpm run typecheck:libs
+          corepack pnpm -r --filter './artifacts/**' --filter './scripts' --if-present run typecheck
+      - name: Build web app and API
+        env:
+          NODE_ENV: production
+        run: |
+          corepack pnpm --filter @workspace/adhikaar build
+          corepack pnpm --filter @workspace/api-server build
+          test -f artifacts/adhikaar/dist/public/index.html
+          test -f artifacts/api-server/dist/index.mjs
+      - name: Smoke test production startup and migrations
+        shell: bash
+        env:
+          DATABASE_URL: postgresql://postgres:local-ci-only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/adhikaar_ci
+          NODE_ENV: production
+          PORT: '39184'
+          SERVE_WEB_APP: 'true'
+          SESSION_SECRET: local-ci-only
+          RENDER_EXTERNAL_HOSTNAME: pilot.invalid
+          RENDER_GIT_COMMIT: ${{ github.sha }}
+          LEGAL_DOCUMENTS_FINALIZED: 'false'
+          PUBLIC_SIGNUP_ENABLED: 'false'
+          LAWYER_DIRECTORY_ENABLED: 'false'
+        run: |
+          node --enable-source-maps artifacts/api-server/dist/index.mjs > smoke-server.log 2>&1 &
+          server_pid=$!
+          trap 'result=$?; kill "$server_pid" 2>/dev/null || true; if [[ "$result" -ne 0 ]]; then cat smoke-server.log; fi' EXIT
+          base="http://127.0.0.1:$PORT"
+          curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 "$base/" > /dev/null
+          test "$(curl --silent --show-error -o /dev/null -w '%{http_code}' "$base/api/healthz")" = 503
+          node lib/db/src/migration-status.mjs
+          if node lib/db/src/migration-status.mjs --require-current; then
+            echo "A fresh database must fail the release startup check."
+            exit 1
+          fi
+          corepack pnpm --filter @workspace/db migration:apply
+          corepack pnpm --filter @workspace/db migration:apply
+          node lib/db/src/migration-status.mjs --require-current
+          node scripts/check-pilot-deployment.mjs "$base" "$RENDER_GIT_COMMIT"
+          body='{"password":synthetic-body-marker}'
+          status="$(curl --silent --show-error -o body-error.json -w '%{http_code}' \
+            -H 'Origin: https://pilot.invalid' -H 'Content-Type: application/json' \
+            --data "$body" "$base/api/auth/login")"
+          test "$status" = 400
+          test "$(cat body-error.json)" = '{"error":"Invalid request body."}'
+          if grep -q 'synthetic-body-marker' smoke-server.log; then exit 1; fi
+
+  android:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: main/artifacts/adhikaar
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24.21.0'
+      - name: Install locked dependencies
+        run: corepack pnpm install --frozen-lockfile --prod=false
+      - name: Build and sync Android assets
+        env:
+          VITE_API_BASE_URL: ${{ inputs.android_api_origin }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == 'workflow_dispatch' ]]; then
+            node ../../scripts/configure-ios-api-domain.mjs --validate-only
+          fi
+          corepack pnpm run build
+          corepack pnpm exec cap sync android
+      - name: Verify debug APK and release bundle
+        shell: bash
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          cd android
+          if ! ./gradlew --no-daemon :app:assembleDebug :app:bundleRelease 2>&1 | tee "$RUNNER_TEMP/android-gradle.log"; then
+            grep -q 'Received status code 429' "$RUNNER_TEMP/android-gradle.log" || exit 1
+            sleep 30
+            ./gradlew --no-daemon :app:assembleDebug :app:bundleRelease
+          fi
+          test -s app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify app/build/outputs/apk/debug/app-debug.apk
+          bundle=app/build/outputs/bundle/release/app-release.aab
+          unzip -tq "$bundle"
+          unzip -p "$bundle" base/assets/public/index.html | grep -q 'Adhikaar.AI'
+      - name: Save Android staging APK
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v6
+        with:
+          name: adhikaar-android-staging
+          path: main/artifacts/adhikaar/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  ios:
+    needs: build
+    runs-on: macos-26
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: main/artifacts/adhikaar
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24.21.0'
+      - name: Install locked dependencies
+        run: corepack pnpm install --frozen-lockfile --prod=false
+      - name: Build and sync iOS assets
+        env:
+          VITE_API_BASE_URL: ${{ inputs.android_api_origin || 'https://api.example.com' }}
+        run: |
+          node ../../scripts/configure-ios-api-domain.mjs
+          corepack pnpm run build
+          corepack pnpm exec cap sync ios
+          plutil -lint ios/App/App/Info.plist
+          expected_host="$(node -p 'new URL(process.env.VITE_API_BASE_URL).hostname')"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :WKAppBoundDomains:0' ios/App/App/Info.plist)" = "$expected_host"
+      - name: Compile iPhone simulator app
+        run: |
+          xcodebuild -version
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/adhikaar-ios" \
+            CODE_SIGNING_ALLOWED=NO build
+          test -f "$RUNNER_TEMP/adhikaar-ios/Build/Products/Debug-iphonesimulator/App.app/public/index.html"
+      - name: Package iOS staging simulator app
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          app="$RUNNER_TEMP/adhikaar-ios/Build/Products/Debug-iphonesimulator/App.app"
+          ditto -c -k --sequesterRsrc --keepParent "$app" "$RUNNER_TEMP/adhikaar-ios-staging-simulator.zip"
+          unzip -tq "$RUNNER_TEMP/adhikaar-ios-staging-simulator.zip"
+      - name: Save iOS staging simulator app
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v6
+        with:
+          name: adhikaar-ios-staging-simulator
+          path: ${{ runner.temp }}/adhikaar-ios-staging-simulator.zip
+          if-no-files-found: error
+          retention-days: 7
+      - name: Verify iPhone release archive
+        run: |
+          archive="$RUNNER_TEMP/Adhikaar.xcarchive"
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/adhikaar-ios" \
+            -archivePath "$archive" CODE_SIGNING_ALLOWED=NO archive
+          app="$archive/Products/Applications/App.app"
+          test -s "$app/App"
+          test -s "$app/public/index.html"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")" = com.roxenas.adhikaarai

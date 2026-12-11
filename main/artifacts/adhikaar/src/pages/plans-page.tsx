@@ -1,0 +1,116 @@
+import { useEffect, useState } from "react";
+import { useLocation } from "wouter";
+import { ArrowLeft, Crown, Loader2, ShieldCheck } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { useAuth } from "@/contexts/AuthContext";
+
+type PlanTier = "free" | "pro" | "max";
+interface PlanData {
+  role: "citizen" | "lawyer";
+  currentPlan: PlanTier;
+  monthlyAiRequests: { used: number; limit: number; remaining: number; resetsAt: string };
+  lawyersPerSearch: number | null;
+  plans: Array<{ tier: PlanTier; monthlyAiRequests: number; lawyersPerSearch: number }>;
+  upgradeAvailable: boolean;
+  upgradeMessage: string;
+}
+
+const lawyerDirectoryEntitlement = "Directory placement is not sold; plan tier does not affect profile order";
+
+export default function PlansPage() {
+  const { user } = useAuth();
+  const [, setLocation] = useLocation();
+  const [data, setData] = useState<PlanData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/plans/me", { credentials: "include" })
+      .then(async (response) => {
+        if (!response.ok) throw new Error("Plan information is unavailable");
+        return response.json() as Promise<PlanData>;
+      })
+      .then((result) => { if (active) setData(result); })
+      .catch(() => { if (active) setFailed(true); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, []);
+
+  const isLawyer = data?.role === "lawyer";
+  const usagePercent = data
+    ? Math.min(100, Math.round((data.monthlyAiRequests.used / data.monthlyAiRequests.limit) * 100))
+    : 0;
+
+  return (
+    <div className="flex flex-col h-[100dvh] bg-background text-foreground overflow-hidden">
+      <header className="flex-none h-16 border-b border-border flex items-center gap-4 px-4 lg:px-8 bg-card/50">
+        <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => setLocation(user?.role === "lawyer" ? "/lawyer/dashboard" : "/")} aria-label="Back">
+          <ArrowLeft className="h-4 w-4" />
+        </Button>
+        <Crown className="h-5 w-5 text-primary" />
+        <span className="font-semibold text-sm">Plans &amp; Usage</span>
+      </header>
+
+      <main className="flex-1 overflow-y-auto">
+        <div className="max-w-5xl mx-auto p-4 sm:p-8 space-y-8">
+          <section className="text-center space-y-2">
+            <h1 className="text-2xl sm:text-3xl font-bold">Plans for {isLawyer ? "legal professionals" : "citizens"}</h1>
+            <p className="text-sm text-muted-foreground">Clear limits, enrollment-reviewed profiles, and relevant matches across every tier.</p>
+          </section>
+
+          {loading ? (
+            <div className="flex justify-center py-14"><Loader2 className="h-7 w-7 animate-spin text-primary" /></div>
+          ) : failed || !data ? (
+            <div role="alert" className="rounded-xl border border-border bg-card p-5 text-center text-sm text-muted-foreground">Plan information is temporarily unavailable.</div>
+          ) : (
+            <>
+              <section className="rounded-2xl border border-border bg-card p-5 sm:p-6 space-y-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <p className="text-xs text-muted-foreground uppercase tracking-wider">Current plan</p>
+                    <h2 className="mt-1 text-xl font-semibold capitalize">{data.currentPlan}</h2>
+                  </div>
+                  <span className="rounded-full border border-primary/30 bg-primary/10 px-3 py-1 text-xs font-medium text-primary">{data.monthlyAiRequests.remaining} AI requests remaining</span>
+                </div>
+                <div className="h-2 overflow-hidden rounded-full bg-secondary">
+                  <div className="h-full rounded-full bg-primary transition-all" style={{ width: `${usagePercent}%` }} />
+                </div>
+                <p className="text-xs text-muted-foreground">{data.monthlyAiRequests.used} of {data.monthlyAiRequests.limit} monthly AI requests used · Resets {new Date(data.monthlyAiRequests.resetsAt).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" })}</p>
+              </section>
+
+              <section className="grid gap-4 md:grid-cols-3">
+                {data.plans.map((plan) => {
+                  const current = plan.tier === data.currentPlan;
+                  return (
+                    <article key={plan.tier} className={`flex flex-col rounded-2xl border bg-card p-5 ${current ? "border-primary shadow-md shadow-primary/10" : "border-border"}`}>
+                      <div className="mb-4 flex items-center justify-between">
+                        <h2 className="text-lg font-semibold capitalize">{plan.tier}</h2>
+                        {current && <span className="rounded-full bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary">Current</span>}
+                      </div>
+                      <p className="text-sm font-medium">{plan.monthlyAiRequests} AI requests / month</p>
+                      <ul className="mt-4 flex-1 space-y-3 text-sm text-muted-foreground">
+                        {isLawyer ? (
+                          <li className="flex gap-2"><ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-primary" />{lawyerDirectoryEntitlement}</li>
+                        ) : (
+                          <>
+                            <li className="flex gap-2"><ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-primary" />Up to {plan.lawyersPerSearch} enrollment-reviewed lawyers per search</li>
+                            <li className="flex gap-2"><ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-primary" />Same profile order across plans; plan tier only changes the result limit</li>
+                          </>
+                        )}
+                      </ul>
+                      <Button className="mt-5 w-full" variant={current ? "outline" : "secondary"} disabled={!current || !data.upgradeAvailable}>
+                        {current ? "Your current plan" : data.upgradeAvailable ? "Choose plan" : "Payments coming soon"}
+                      </Button>
+                    </article>
+                  );
+                })}
+              </section>
+              <p className="rounded-xl border border-border/60 bg-card/40 p-4 text-center text-xs leading-5 text-muted-foreground">These are initial launch limits and can be adjusted before purchase. {data.upgradeMessage} Prices and billing terms will be shown before purchase. Lawyer directory placement is not sold. Search filters and years in practice determine the order; citizen plan tier only changes the maximum number of profiles shown.</p>
+            </>
+          )}
+        </div>
+      </main>
+    </div>
+  );
+}

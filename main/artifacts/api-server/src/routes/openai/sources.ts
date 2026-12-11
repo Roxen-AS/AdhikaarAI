@@ -1,0 +1,204 @@
+import { pool, type LegalSourceReference } from "@workspace/db";
+import { legalSourceReviewDigest, type LegalSourceReviewChunk, type LegalSourceReviewMaterial } from "../../lib/legal-source-integrity";
+import { legalSourceReviewCutoff } from "../../lib/legal-source-freshness";
+
+export interface RetrievedLegalSource extends LegalSourceReference {
+  excerpt: string;
+}
+
+interface CandidateRow extends LegalSourceReference {
+  sourceId: number;
+  relevance: number;
+  excerpt: string;
+}
+
+interface IntegrityRow extends LegalSourceReviewMaterial {
+  sourceId: number;
+  reviewedContentSha256: string | null;
+  ordinal: number;
+  section: string | null;
+  heading: string;
+  content: string;
+}
+
+const reviewEligibility = (cutoff: "$1" | "$2", now: "$2" | "$3") => `
+  from legal_sources ls
+  join users reviewer on reviewer.id = ls.reviewed_by
+    and reviewer.is_platform_admin = true and reviewer.role = 'lawyer'
+  join lawyer_profiles reviewer_profile on reviewer_profile.user_id = reviewer.id
+    and reviewer_profile.verified = true
+  where ls.status = 'active'
+    and ls.reviewed_at > ${cutoff}::timestamptz
+    and ls.reviewed_at <= ${now}::timestamptz
+    and nullif(trim(ls.review_note), '') is not null
+    and ls.reviewed_content_sha256 is not null
+`;
+
+export async function currentReviewedSourceIds(ids: number[]): Promise<Set<number>> {
+  if (!ids.length) return new Set();
+  const now = new Date();
+  const { rows } = await pool.query<{ id: number }>(
+    `select ls.id ${reviewEligibility("$1", "$2")} and ls.id = any($3::int[])`,
+    [legalSourceReviewCutoff(now), now, ids],
+  );
+  return new Set(rows.map(row => row.id));
+}
+
+export async function hasReviewedLegalMaterial(): Promise<boolean> {
+  const now = new Date();
+  const { rows: [result] } = await pool.query<{ available: boolean }>(
+    `select exists (select 1 ${reviewEligibility("$1", "$2")}
+       and exists (select 1 from legal_source_chunks where source_id = ls.id)
+     ) as available`,
+    [legalSourceReviewCutoff(now), now],
+  );
+  return result.available;
+}
+
+// With the simple PostgreSQL dictionary, conversational lead-ins become
+// required terms. Strip only known wrappers and preserve the remaining query.
+function legalSearchQuery(question: string): string {
+  const trimmed = question.trim();
+  return trimmed.replace(
+    /^(?:please\s+)?(?:(?:can|could|would) you\s+)?(?:explain|tell me about|help me understand)\s+/iu,
+    "",
+  ).trim();
+}
+
+function explicitStatuteSections(question: string): { title: string; section: string }[] {
+  const titles = {
+    BNSS: "Bharatiya Nagarik Suraksha Sanhita",
+    BNS: "Bharatiya Nyaya Sanhita",
+  };
+  return [...question.matchAll(/\bsections?\s+(\d{1,3}[a-z]?)(?:\s*\(\w+\))*\s+(?:of\s+(?:the\s+)?)?(BNSS|BNS)\b/gi)]
+    .map(([, section, act]) => ({
+      title: titles[act.toUpperCase() as keyof typeof titles],
+      section: section.toUpperCase(),
+    }))
+    .slice(0, 5);
+}
+
+/** Return only reviewed, active material whose metadata and full chunk text still match its approval digest. */
+export async function retrieveLegalSources(query: string): Promise<RetrievedLegalSource[]> {
+  const searchQuery = legalSearchQuery(query);
+  if (!searchQuery) return [];
+  const client = await pool.connect();
+  try {
+    await client.query("begin isolation level repeatable read read only");
+    const now = new Date();
+    const candidates = await client.query<CandidateRow>(
+      `with requested as (
+         select title, section from jsonb_to_recordset($4::jsonb) as request(title text, section text)
+       ),
+       eligible_chunks as (
+         select ls.id as source_id, lsc.id as chunk_id,
+           exists (select 1 from requested
+             where lower(ls.title) like '%' || lower(requested.title) || '%'
+               and upper(lsc.section) = requested.section) as exact_section,
+           to_tsvector('simple', coalesce(lsc.heading, '') || ' ' || coalesce(lsc.section, '') || ' ' || lsc.content) as searchable
+         from legal_source_chunks lsc
+         join (select ls.id, ls.title ${reviewEligibility("$2", "$3")}) ls on ls.id = lsc.source_id
+       ),
+       matched as (
+         select
+           source_id, chunk_id,
+           case when exact_section then 1 else 0 end
+             + ts_rank(searchable, websearch_to_tsquery('simple', $1)) as relevance
+         from eligible_chunks
+         where exact_section or searchable @@ websearch_to_tsquery('simple', $1)
+       ),
+       relevant_sources as (
+         select source_id, max(relevance) as best_rank
+         from matched
+         group by source_id
+         order by best_rank desc
+         limit 10
+       )
+       select
+         ls.id as "sourceId",
+         ls.id,
+         ls.title,
+         ls.citation,
+         ls.official_url as "officialUrl",
+         lsc.section,
+         ls.source_as_of as "sourceAsOf",
+         lsc.content as excerpt,
+         matched.relevance
+       from matched
+       join relevant_sources using (source_id)
+       join legal_sources ls on ls.id = matched.source_id
+       join legal_source_chunks lsc on lsc.id = matched.chunk_id
+       order by matched.relevance desc, ls.id, lsc.ordinal
+       limit 50`,
+      [searchQuery, legalSourceReviewCutoff(now), now, JSON.stringify(explicitStatuteSections(query))],
+    );
+    if (!candidates.rowCount) {
+      await client.query("commit");
+      return [];
+    }
+
+    const sourceIds = [...new Set(candidates.rows.map((row) => row.sourceId))];
+    const integrityRows = await client.query<IntegrityRow>(
+      `select
+         ls.id as "sourceId",
+         ls.title,
+         ls.citation,
+         ls.official_url as "officialUrl",
+         ls.jurisdiction,
+         ls.source_as_of as "sourceAsOf",
+         ls.reviewed_content_sha256 as "reviewedContentSha256",
+         lsc.ordinal,
+         lsc.section,
+         lsc.heading,
+         lsc.content
+       from legal_sources ls
+       join legal_source_chunks lsc on lsc.source_id = ls.id
+       where ls.id = any($1::int[])
+       order by ls.id, lsc.ordinal`,
+      [sourceIds],
+    );
+
+    const materialBySource = new Map<number, { source: LegalSourceReviewMaterial; chunks: LegalSourceReviewChunk[]; reviewedHash: string | null }>();
+    for (const row of integrityRows.rows) {
+      let material = materialBySource.get(row.sourceId);
+      if (!material) {
+        material = {
+          source: {
+            title: row.title,
+            citation: row.citation,
+            officialUrl: row.officialUrl,
+            jurisdiction: row.jurisdiction,
+            sourceAsOf: row.sourceAsOf,
+          },
+          chunks: [],
+          reviewedHash: row.reviewedContentSha256,
+        };
+        materialBySource.set(row.sourceId, material);
+      }
+      material.chunks.push({
+        ordinal: row.ordinal,
+        section: row.section,
+        heading: row.heading,
+        content: row.content,
+      });
+    }
+
+    const validSourceIds = new Set<number>();
+    for (const [sourceId, material] of materialBySource) {
+      if (material.reviewedHash && legalSourceReviewDigest(material.source, material.chunks) === material.reviewedHash) {
+        validSourceIds.add(sourceId);
+      }
+    }
+    await client.query("commit");
+
+    return candidates.rows
+      .filter((row) => validSourceIds.has(row.sourceId))
+      .slice(0, 5)
+      .map(({ sourceId: _sourceId, relevance: _relevance, ...source }) => source);
+  } catch (err) {
+    await client.query("rollback").catch(() => undefined);
+    throw err;
+  } finally {
+    client.release();
+  }
+}

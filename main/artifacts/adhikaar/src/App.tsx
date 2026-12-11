@@ -1,15 +1,29 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { Switch, Route, Router as WouterRouter, useLocation } from "wouter";
-import { useEffect, type ComponentType } from "react";
+import { Button } from "@/components/ui/button";
+import { Switch, Route, Router as WouterRouter, useLocation, useSearch } from "wouter";
+import { lazy, Suspense, useEffect, type ComponentType } from "react";
 import { AuthProvider, useAuth } from "@/contexts/AuthContext";
-import ChatPage from "@/pages/chat-page";
-import LawyerDirectory from "@/pages/lawyer-directory";
-import AuthPage from "@/pages/auth-page";
-import LawyerDashboard from "@/pages/lawyer-dashboard";
-import CitizenConnections from "@/pages/citizen-connections";
-import WalletPage from "@/pages/wallet-page";
+
+const ChatPage = lazy(() => import("@/pages/chat-page"));
+const LawyerDirectory = lazy(() => import("@/pages/lawyer-directory"));
+const AuthPage = lazy(() => import("@/pages/auth-page"));
+const LawyerDashboard = lazy(() => import("@/pages/lawyer-dashboard"));
+const CitizenConnections = lazy(() => import("@/pages/citizen-connections"));
+const WalletPage = lazy(() => import("@/pages/wallet-page"));
+const PrivacyPage = lazy(() => import("@/pages/legal-pages").then((pages) => ({ default: pages.PrivacyPage })));
+const SupportPage = lazy(() => import("@/pages/legal-pages").then((pages) => ({ default: pages.SupportPage })));
+const TermsPage = lazy(() => import("@/pages/legal-pages").then((pages) => ({ default: pages.TermsPage })));
+const IdentityVerificationPage = lazy(() => import("@/pages/identity-verification"));
+const PlansPage = lazy(() => import("@/pages/plans-page"));
+const VerificationAdminPage = lazy(() => import("@/pages/verification-admin-page"));
+const LegalSourcesAdminPage = lazy(() => import("@/pages/legal-sources-admin-page"));
+const SupportAdminPage = lazy(() => import("@/pages/support-admin-page"));
+const AccountPage = lazy(() => import("@/pages/account-page"));
+const AccountDeletionPage = lazy(() => import("@/pages/account-deletion-page"));
+const VerifyEmailPage = lazy(() => import("@/pages/verify-email-page"));
+const ResetPasswordPage = lazy(() => import("@/pages/reset-password-page"));
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -19,40 +33,57 @@ const queryClient = new QueryClient({
   },
 });
 
+function SessionUnavailable({ retry }: { retry: () => void }) {
+  return (
+    <main className="flex min-h-screen items-center justify-center bg-background p-4 text-foreground">
+      <section className="w-full max-w-md space-y-3 rounded-2xl border border-border bg-card p-6 text-center">
+        <h1 className="text-xl font-semibold text-primary">Adhikaar.AI</h1>
+        <p role="status" className="text-sm text-muted-foreground">We couldn’t check your session. Check your connection or give the service a moment, then try again.</p>
+        <Button onClick={retry}>Try again</Button>
+      </section>
+    </main>
+  );
+}
+
 function ProtectedRoute({ component: Component }: { component: ComponentType }) {
-  const { user, loading } = useAuth();
+  const { user, loading, sessionUnavailable, retrySession } = useAuth();
   const [, setLocation] = useLocation();
 
   useEffect(() => {
-    if (!loading && !user) {
+    if (!loading && !sessionUnavailable && !user) {
       setLocation("/auth");
     }
-  }, [loading, user, setLocation]);
+  }, [loading, sessionUnavailable, user, setLocation]);
 
   if (loading) {
     return <div className="min-h-screen flex items-center justify-center">Loading...</div>;
   }
+
+  if (sessionUnavailable) return <SessionUnavailable retry={retrySession} />;
 
   if (!user) {
     return null;
   }
 
-  return <Component />;
+  return <Component key={user.id} />;
 }
 
 function AuthRoute() {
-  const { user, loading } = useAuth();
+  const { user, loading, sessionUnavailable, retrySession } = useAuth();
   const [, setLocation] = useLocation();
+  const accountRequested = new URLSearchParams(useSearch()).get("next") === "account";
 
   useEffect(() => {
-    if (!loading && user) {
-      setLocation(user.role === "lawyer" ? "/lawyer/dashboard" : "/");
+    if (!loading && !sessionUnavailable && user) {
+      setLocation(accountRequested ? "/account" : user.isPlatformAdmin ? "/admin/verifications" : user.role === "lawyer" ? "/lawyer/dashboard" : "/", { replace: true });
     }
-  }, [loading, user, setLocation]);
+  }, [accountRequested, loading, sessionUnavailable, user, setLocation]);
 
   if (loading) {
     return <div className="min-h-screen flex items-center justify-center">Loading...</div>;
   }
+
+  if (sessionUnavailable) return <SessionUnavailable retry={retrySession} />;
 
   return <AuthPage />;
 }
@@ -67,14 +98,28 @@ function App() {
       <AuthProvider>
         <TooltipProvider>
           <WouterRouter base={import.meta.env.BASE_URL.replace(/\/$/, "")}>
-            <Switch>
-              <Route path="/auth" component={AuthRoute} />
-              <Route path="/" component={() => <ProtectedRoute component={ChatPage} />} />
-              <Route path="/lawyers" component={() => <ProtectedRoute component={LawyerDirectory} />} />
-              <Route path="/lawyer/dashboard" component={() => <ProtectedRoute component={LawyerDashboard} />} />
-              <Route path="/connections" component={() => <ProtectedRoute component={CitizenConnections} />} />
-              <Route path="/wallet" component={() => <ProtectedRoute component={WalletPage} />} />
-            </Switch>
+            <Suspense fallback={<div className="min-h-screen bg-background text-foreground flex items-center justify-center" role="status" aria-live="polite">Loading Adhikaar.AI…</div>}>
+              <Switch>
+                <Route path="/privacy" component={PrivacyPage} />
+                <Route path="/terms" component={TermsPage} />
+                <Route path="/support" component={SupportPage} />
+                <Route path="/verify-email" component={VerifyEmailPage} />
+                <Route path="/reset-password" component={ResetPasswordPage} />
+                <Route path="/delete-account" component={AccountDeletionPage} />
+                <Route path="/auth" component={AuthRoute} />
+                <Route path="/" component={() => <ProtectedRoute component={ChatPage} />} />
+                <Route path="/lawyers" component={() => <ProtectedRoute component={LawyerDirectory} />} />
+                <Route path="/lawyer/dashboard" component={() => <ProtectedRoute component={LawyerDashboard} />} />
+                <Route path="/connections" component={() => <ProtectedRoute component={CitizenConnections} />} />
+                <Route path="/wallet" component={() => <ProtectedRoute component={WalletPage} />} />
+                <Route path="/verification" component={() => <ProtectedRoute component={IdentityVerificationPage} />} />
+                <Route path="/plans" component={() => <ProtectedRoute component={PlansPage} />} />
+                <Route path="/admin/verifications" component={() => <ProtectedRoute component={VerificationAdminPage} />} />
+                <Route path="/admin/legal-sources" component={() => <ProtectedRoute component={LegalSourcesAdminPage} />} />
+                <Route path="/admin/support" component={() => <ProtectedRoute component={SupportAdminPage} />} />
+                <Route path="/account" component={() => <ProtectedRoute component={AccountPage} />} />
+              </Switch>
+            </Suspense>
           </WouterRouter>
           <Toaster />
         </TooltipProvider>

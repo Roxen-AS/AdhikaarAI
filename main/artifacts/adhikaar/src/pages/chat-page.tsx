@@ -2,12 +2,15 @@ import { useState, useRef, useEffect, KeyboardEvent } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { format } from "date-fns";
+import { PrecedentCard, detectPrecedents, type LandmarkPrecedent } from "@/components/PrecedentCard";
+import { getDemoResponse, type DemoAnswer } from "@/lib/demo-responses";
 import {
   Menu,
   Plus,
   Shield,
   Trash2,
   Loader2,
+  Square,
   ArrowUp,
   ChevronLeft,
   ChevronRight,
@@ -18,8 +21,14 @@ import {
   Wallet,
   MessageSquare,
   LayoutDashboard,
+  BadgeCheck,
+  Crown,
+  Copy,
+  Check,
+  Printer,
+  Sparkles,
 } from "lucide-react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import { useAuth } from "@/contexts/AuthContext";
 
@@ -54,17 +63,62 @@ import {
 import logoPath from "@assets/AdikaarAI_Logo_1775754358123.png";
 import iconPath from "@assets/AdikaarAI_Icon_1775754358121.png";
 
+const localDemoEnabled = import.meta.env.DEV && import.meta.env.VITE_ENABLE_LEGAL_DEMO === "true";
+
 interface Message {
   id: string | number;
   role: "user" | "assistant" | string;
   content: string;
+  sources?: {
+    id: number;
+    title: string;
+    citation: string;
+    officialUrl: string;
+    section: string | null;
+    sourceAsOf: string | null;
+    reviewUnavailable?: boolean;
+  }[];
 }
 
-const COMMON_QUERIES = [
-  "What are my rights if I am arrested by the police?",
-  "How do I file an RTI application?",
-  "My landlord is evicting me illegally — what can I do?",
-  "How do I file an FIR if police refuse to register it?",
+interface PlanUsage {
+  used: number;
+  limit: number;
+  remaining: number;
+  resetsAt: string;
+}
+
+const DEMO_SCENARIOS = [
+  {
+    category: "🚨 Citizen Emergency",
+    title: "Police FIR Refusal",
+    desc: "Remedies under Section 173(4) BNSS & SP complaint draft",
+    query: "The police station is refusing to register my FIR for a stolen vehicle. What are my exact legal remedies under Section 173(4) BNSS?",
+  },
+  {
+    category: "🛡️ Rights in Custody",
+    title: "Warrantless Arrest Protections",
+    desc: "Mandatory D.K. Basu & Section 35 BNSS Notice rules",
+    query: "What are my legal rights if the police threaten to arrest me without a warrant? Explain the Section 41A CrPC / Section 35 BNSS notice rules.",
+  },
+  {
+    category: "⚖️ Advocate Strategy",
+    title: "Anticipatory Bail Grounds",
+    desc: "Section 482 BNSS defense for alleged cheating",
+    query: "Draft the primary legal grounds for an Anticipatory Bail application under Section 482 BNSS for an accused charged under Section 318(4) BNS.",
+  },
+  {
+    category: "🔄 2023 Law Reform",
+    title: "IPC 420 vs BNS 318(4)",
+    desc: "Cheating statutory transition, penalties & bail classification",
+    query: "Compare Section 420 IPC with Section 318(4) BNS, including changes in punishment, bail classification, and which applies for 2024 offenses.",
+  },
+];
+
+const LEGAL_QUESTIONS = [
+  { category: "Police complaints", title: "Police FIR refusal", desc: "What the statute says about reporting a cognizable offence.", query: "What does Section 173(4) BNSS say about what I can do if the police refuse to record my complaint?" },
+  { category: "Arrest", title: "Arrest without a warrant", desc: "When the statute calls for a notice to appear.", query: "When does Section 35 BNSS require police to issue a notice to appear?" },
+  { category: "Bail", title: "Anticipatory bail", desc: "A plain-language overview of the statutory provision.", query: "What does Section 482 BNSS say about applying for anticipatory bail?" },
+  { category: "Criminal law", title: "Cheating under the BNS", desc: "An overview of the statutory elements of cheating.", query: "What does Section 318 BNS say about cheating?" },
 ];
 
 const LANGUAGES = [
@@ -115,21 +169,117 @@ function ThinkingIndicator() {
 }
 
 export default function ChatPage() {
-  const [currentMode, setCurrentMode] = useState("citizen");
+  const streamDemoResponse = async (demo: DemoAnswer) => {
+    setIsStreaming(true);
+    const tempAiId = `temp-ai-${Date.now()}`;
+    setMessages((prev) => [
+      ...prev,
+      { id: tempAiId, role: "assistant", content: "", sources: demo.sources },
+    ]);
+
+    const demoContent = `> Local demo example. Verify the references before relying on this material.\n\n${demo.content}`;
+    const words = demoContent.split(" ");
+    let accumulated = "";
+    for (let i = 0; i < words.length; i += 3) {
+      const chunk = words.slice(i, i + 3).join(" ") + " ";
+      accumulated += chunk;
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === tempAiId ? { ...m, content: accumulated } : m
+        )
+      );
+      await new Promise((res) => setTimeout(res, 20));
+    }
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.id === tempAiId ? { ...m, content: demoContent } : m
+      )
+    );
+    setIsStreaming(false);
+  };
+
+  const [copiedId, setCopiedId] = useState<string | number | null>(null);
+
+  const handleCopy = (id: string | number, text: string) => {
+    navigator.clipboard.writeText(text);
+    setCopiedId(id);
+    setTimeout(() => setCopiedId(null), 2000);
+    toast({ description: "Legal text copied to clipboard." });
+  };
+
+  const handlePrint = (draftText: string) => {
+    const printWindow = window.open("", "_blank");
+    if (!printWindow) {
+      toast({ description: "Allow pop-ups to print or save this draft.", variant: "destructive" });
+      return;
+    }
+    printWindow.opener = null;
+    const doc = printWindow.document;
+    doc.title = "Legal Information Summary — Adhikaar.AI";
+    const style = doc.createElement("style");
+    style.textContent = `
+      body { font-family: Georgia, serif; padding: 40px; line-height: 1.7; color: #111; max-width: 800px; margin: 0 auto; }
+      h1 { font-size: 22px; border-bottom: 2px solid #222; padding-bottom: 8px; margin-bottom: 20px; }
+      .draft { white-space: pre-wrap; overflow-wrap: anywhere; }
+      footer { margin-top: 40px; padding-top: 12px; border-top: 1px solid #ccc; font-size: 11px; color: #666; font-style: italic; }
+    `;
+    doc.head.append(style);
+    const heading = doc.createElement("h1");
+    heading.textContent = "Adhikaar.AI — Legal Information Summary";
+    const draft = doc.createElement("div");
+    draft.className = "draft";
+    draft.textContent = draftText;
+    const footer = doc.createElement("footer");
+    footer.textContent = "Generated by Adhikaar.AI. This summary provides general legal information.";
+    doc.body.replaceChildren(heading, draft, footer);
+    printWindow.focus();
+    setTimeout(() => { printWindow.print(); }, 250);
+  };
   const [currentLanguage, setCurrentLanguage] = useState("en");
   const [currentConversationId, setCurrentConversationId] = useState<
     number | null
   >(null);
   const [messages, setMessages] = useState<Message[]>([]);
+  const [planUsage, setPlanUsage] = useState<PlanUsage | null>(null);
   const [inputValue, setInputValue] = useState("");
+  const [sourceMatchHint, setSourceMatchHint] = useState("");
   const [isStreaming, setIsStreaming] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [, setLocation] = useLocation();
-  const { user, logout } = useAuth();
+  const { user } = useAuth();
+  const currentMode = user?.role ?? "citizen";
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const activeRequest = useRef<AbortController | null>(null);
+
+  useEffect(() => () => {
+    const request = activeRequest.current;
+    activeRequest.current = null;
+    request?.abort();
+  }, []);
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  const chatStatus = useQuery<{ available: boolean; reason: string | null }>({
+    queryKey: ["legal-chat-status", user?.id],
+    enabled: !!user && !localDemoEnabled,
+    refetchOnWindowFocus: true,
+    queryFn: async ({ signal }) => {
+      const response = await fetch("/api/openai/status", { credentials: "include", signal });
+      if (!response.ok) throw new Error("Could not check legal chat availability.");
+      return response.json();
+    },
+  });
+  const chatPaused = chatStatus.data?.available === false;
+
+  useEffect(() => {
+    if (!user) return;
+    let active = true;
+    fetch("/api/plans/me", { credentials: "include" })
+      .then(async (response) => response.ok ? response.json() : null)
+      .then((data) => { if (active && data?.monthlyAiRequests) setPlanUsage(data.monthlyAiRequests); })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, [user?.id]);
 
   const { data: conversationsList, isLoading: isConversationsLoading } =
     useListOpenaiConversations();
@@ -139,7 +289,7 @@ export default function ChatPage() {
   const { data: conversationData, isLoading: isConversationLoading } =
     useGetOpenaiConversation(currentConversationId as number, {
       query: {
-        enabled: currentConversationId !== null,
+        enabled: currentConversationId !== null && !isStreaming,
         queryKey: getGetOpenaiConversationQueryKey(
           currentConversationId as number
         ),
@@ -153,6 +303,7 @@ export default function ChatPage() {
           id: m.id,
           role: m.role,
           content: m.content,
+          sources: m.sources ?? [],
         }))
       );
     }
@@ -163,8 +314,9 @@ export default function ChatPage() {
   }, [messages, isStreaming]);
 
   const handleSendMessage = async (text: string = inputValue) => {
-    if (!text.trim() || isStreaming) return;
+    if (!text.trim() || isStreaming || activeRequest.current || chatPaused) return;
 
+    setSourceMatchHint("");
     const userText = text.trim();
     setInputValue("");
 
@@ -174,33 +326,43 @@ export default function ChatPage() {
       { id: tempUserId, role: "user", content: userText },
     ]);
 
+    // Check for instant zero-config demo match
+    const demoData = localDemoEnabled ? getDemoResponse(userText) : undefined;
+    if (demoData) {
+      await streamDemoResponse(demoData);
+      return;
+    }
+
     let activeConvId = currentConversationId;
+    let createdNewConversation = false;
+    const tempAiId = `temp-ai-${Date.now()}`;
+    const request = new AbortController();
+    activeRequest.current = request;
+    setIsStreaming(true);
 
     try {
       if (!activeConvId) {
         const newConv = await createConversation.mutateAsync({
           data: {
-            title:
-              userText.length > 50
-                ? userText.substring(0, 50) + "…"
-                : userText,
+            title: "Legal conversation",
             mode: currentMode,
             language: currentLanguage,
           },
         });
         activeConvId = newConv.id;
+        if (activeRequest.current !== request) {
+          await deleteConversation.mutateAsync({ id: newConv.id }).catch(() => undefined);
+          return;
+        }
+        createdNewConversation = true;
         setCurrentConversationId(newConv.id);
-        queryClient.invalidateQueries({
-          queryKey: getListOpenaiConversationsQueryKey(),
-        });
       }
-
-      setIsStreaming(true);
 
       const response = await fetch(
         `/api/openai/conversations/${activeConvId}/messages`,
         {
           method: "POST",
+          signal: request.signal,
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             content: userText,
@@ -210,18 +372,45 @@ export default function ChatPage() {
         }
       );
 
-      if (!response.ok) throw new Error("Failed to send message");
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({}));
+        if (response.status === 429) {
+          setInputValue(userText);
+          const used = Number(errorData.used ?? 0);
+          const limit = Number(errorData.limit ?? 0);
+          setPlanUsage({
+            used,
+            limit,
+            remaining: Math.max(0, limit - used),
+            resetsAt: String(errorData.resetsAt ?? ""),
+          });
+          setMessages((prev) => prev.filter((message) => message.id !== tempUserId));
+          if (createdNewConversation && activeConvId !== null) {
+            await deleteConversation.mutateAsync({ id: activeConvId }).catch(() => undefined);
+            setCurrentConversationId(null);
+            queryClient.invalidateQueries({ queryKey: getListOpenaiConversationsQueryKey() });
+          }
+          toast({
+            title: used >= limit ? "Monthly AI limit reached" : "AI requests in progress",
+            description: errorData.error ?? "Please try again later.",
+          });
+          return;
+        }
+        const requestError = new Error(errorData.error ?? "Failed to send message");
+        requestError.name = response.status === 422 ? "SourceMatchError" : response.status < 500 ? "ApiResponseError" : "ApiUnavailableError";
+        throw requestError;
+      }
 
       const reader = response.body!.getReader();
       const decoder = new TextDecoder();
-      const tempAiId = `temp-ai-${Date.now()}`;
       setMessages((prev) => [
         ...prev,
-        { id: tempAiId, role: "assistant", content: "" },
+        { id: tempAiId, role: "assistant", content: "", sources: [] },
       ]);
 
       let aiContent = "";
       let buffer = "";
+      let answerCompleted = false;
 
       while (true) {
         const { done, value } = await reader.read();
@@ -236,7 +425,23 @@ export default function ChatPage() {
               const dataStr = line.slice(6).trim();
               if (!dataStr || dataStr === "[DONE]") continue;
               const data = JSON.parse(dataStr);
-              if (data.done) break;
+              if (data.error) {
+                const streamError = new Error(data.error);
+                streamError.name = "ApiStreamError";
+                throw streamError;
+              }
+              if (data.done) {
+                answerCompleted = true;
+                break;
+              }
+              if (data.usage) setPlanUsage(data.usage);
+              if (data.sources) {
+                setMessages((prev) =>
+                  prev.map((m) =>
+                    m.id === tempAiId ? { ...m, sources: data.sources } : m
+                  )
+                );
+              }
               if (data.content) {
                 aiContent += data.content;
                 setMessages((prev) =>
@@ -245,28 +450,59 @@ export default function ChatPage() {
                   )
                 );
               }
-            } catch {
+            } catch (parseError) {
+              if (parseError instanceof Error && parseError.name === "ApiStreamError") throw parseError;
               // ignore parse errors on partial chunks
             }
           }
         }
       }
 
-      queryClient.invalidateQueries({
-        queryKey: getGetOpenaiConversationQueryKey(activeConvId),
-      });
+      if (!answerCompleted || !aiContent.trim()) {
+        throw new Error("The response ended before receipt was confirmed.");
+      }
+
+      void queryClient.invalidateQueries({ queryKey: getListOpenaiConversationsQueryKey() });
+      void queryClient.invalidateQueries({ queryKey: getGetOpenaiConversationQueryKey(activeConvId) });
     } catch (error) {
-      console.error(error);
-      toast({
-        title: "Error",
-        description: "Failed to get a response. Please try again.",
-        variant: "destructive",
+      if (activeRequest.current !== request) return;
+      const noSourceMatch = error instanceof Error && error.name === "SourceMatchError";
+      const confirmedFailure = noSourceMatch || (error instanceof Error && ["ApiResponseError", "ApiStreamError"].includes(error.name));
+      setInputValue(userText);
+      if (user) {
+        fetch("/api/plans/me", { credentials: "include" })
+          .then(async (response) => response.ok ? response.json() : null)
+          .then((data) => { if (data?.monthlyAiRequests) setPlanUsage(data.monthlyAiRequests); })
+          .catch(() => undefined);
+      }
+      if (noSourceMatch) setSourceMatchHint(error.message);
+      else toast({
+        title: request.signal.aborted ? "Answer stopped" : "Error",
+        description: request.signal.aborted ? "Your question is back in the composer. Check the conversation before sending again."
+          : error instanceof Error && ["ApiResponseError", "ApiStreamError", "ApiUnavailableError"].includes(error.name)
+          ? error.message
+          : error instanceof Error && error.name === "ApiError" && "data" in error
+            && error.data && typeof error.data === "object" && "error" in error.data && typeof error.data.error === "string"
+            ? error.data.error
+          : "The connection was interrupted. Check the conversation before sending again.",
+        variant: request.signal.aborted ? "default" : "destructive",
       });
       setMessages((prev) =>
-        prev.filter((m) => typeof m.id === "string" && m.id.startsWith("temp-ai") ? false : true)
+        prev.filter((m) => m.id !== tempUserId && m.id !== tempAiId)
       );
+      if (createdNewConversation && activeConvId !== null && confirmedFailure) {
+        await deleteConversation.mutateAsync({ id: activeConvId }).catch(() => undefined);
+        setCurrentConversationId(null);
+        queryClient.invalidateQueries({ queryKey: getListOpenaiConversationsQueryKey() });
+      } else if (activeConvId !== null) {
+        void queryClient.invalidateQueries({ queryKey: getListOpenaiConversationsQueryKey() });
+        void queryClient.invalidateQueries({ queryKey: getGetOpenaiConversationQueryKey(activeConvId) });
+      }
     } finally {
-      setIsStreaming(false);
+      if (activeRequest.current === request) {
+        activeRequest.current = null;
+        setIsStreaming(false);
+      }
     }
   };
 
@@ -278,8 +514,10 @@ export default function ChatPage() {
   };
 
   const handleNewChat = () => {
+    if (isStreaming) return;
     setCurrentConversationId(null);
     setMessages([]);
+    setSourceMatchHint("");
   };
 
   const handleDeleteConversation = async (
@@ -287,6 +525,7 @@ export default function ChatPage() {
     e: React.MouseEvent
   ) => {
     e.stopPropagation();
+    if (isStreaming) return;
     try {
       await deleteConversation.mutateAsync({ id });
       queryClient.invalidateQueries({
@@ -327,6 +566,16 @@ export default function ChatPage() {
         </Button>
         {user ? (
           <>
+            {user.isPlatformAdmin && (
+              <Button
+                variant="ghost"
+                className="w-full justify-start gap-2 text-muted-foreground hover:text-foreground"
+                onClick={() => { setLocation("/admin/verifications"); onSelect?.(); }}
+              >
+                <BadgeCheck className="h-4 w-4" />
+                Lawyer Verification Queue
+              </Button>
+            )}
             {user.role === "citizen" && (
               <>
                 <Button
@@ -345,17 +594,35 @@ export default function ChatPage() {
                   <Wallet className="h-4 w-4" />
                   Wallet
                 </Button>
+                <Button
+                  variant="ghost"
+                  className="w-full justify-start gap-2 text-muted-foreground hover:text-foreground"
+                  onClick={() => { setLocation("/plans"); onSelect?.(); }}
+                >
+                  <Crown className="h-4 w-4" />
+                  Plans &amp; Usage
+                </Button>
               </>
             )}
             {user.role === "lawyer" && (
-              <Button
-                variant="ghost"
-                className="w-full justify-start gap-2 text-muted-foreground hover:text-foreground"
-                onClick={() => { setLocation("/lawyer/dashboard"); onSelect?.(); }}
-              >
-                <LayoutDashboard className="h-4 w-4" />
-                Lawyer Dashboard
-              </Button>
+              <>
+                <Button
+                  variant="ghost"
+                  className="w-full justify-start gap-2 text-muted-foreground hover:text-foreground"
+                  onClick={() => { setLocation("/lawyer/dashboard"); onSelect?.(); }}
+                >
+                  <LayoutDashboard className="h-4 w-4" />
+                  Lawyer Dashboard
+                </Button>
+                <Button
+                  variant="ghost"
+                  className="w-full justify-start gap-2 text-muted-foreground hover:text-foreground"
+                  onClick={() => { setLocation("/plans"); onSelect?.(); }}
+                >
+                  <Crown className="h-4 w-4" />
+                  Plans &amp; Usage
+                </Button>
+              </>
             )}
           </>
         ) : (
@@ -393,6 +660,8 @@ export default function ChatPage() {
                     : "hover:bg-muted border-l-2 border-transparent"
                 }`}
                 onClick={() => {
+                  if (isStreaming) return;
+                  setSourceMatchHint("");
                   setCurrentConversationId(conv.id);
                   onSelect?.();
                 }}
@@ -403,7 +672,7 @@ export default function ChatPage() {
                     {conv.title || "Untitled case"}
                   </span>
                   <span className="text-xs text-muted-foreground mt-0.5">
-                    {format(new Date(conv.createdAt), "MMM d, yyyy")}
+                    {format(new Date(conv.createdAt), "MMM d, yyyy · p")}
                   </span>
                 </div>
                 <Button
@@ -425,7 +694,7 @@ export default function ChatPage() {
   return (
     <div className="flex flex-col h-[100dvh] bg-background text-foreground overflow-hidden">
       {/* Header */}
-      <header className="flex-none h-16 border-b border-border flex items-center justify-between px-4 lg:px-6 bg-card/50 backdrop-blur-md sticky top-0 z-10">
+      <header className="relative flex-none h-16 border-b border-border flex items-center justify-between px-4 lg:px-6 bg-card/50 backdrop-blur-md sticky top-0 z-10">
         <div className="flex items-center gap-3">
           {/* Mobile menu */}
           <Sheet>
@@ -487,7 +756,7 @@ export default function ChatPage() {
           </div>
         </div>
 
-        <div className="hidden md:flex flex-col items-center justify-center">
+        <div className="pointer-events-none absolute left-1/2 -translate-x-1/2 hidden md:flex flex-col items-center justify-center text-center whitespace-nowrap">
           <p className="text-xs text-muted-foreground tracking-widest uppercase font-medium">
             Accelerating Justice. Empowering Decisions.
           </p>
@@ -497,19 +766,6 @@ export default function ChatPage() {
         </div>
 
         <div className="flex items-center gap-2">
-          <Select value={currentMode} onValueChange={setCurrentMode}>
-            <SelectTrigger
-              className="w-[130px] h-8 text-xs bg-input border-border hidden sm:flex"
-              data-testid="select-mode"
-            >
-              <SelectValue placeholder="Mode" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="citizen">Citizen Mode</SelectItem>
-              <SelectItem value="lawyer">Lawyer Mode</SelectItem>
-            </SelectContent>
-          </Select>
-
           <Select value={currentLanguage} onValueChange={setCurrentLanguage}>
             <SelectTrigger
               className="w-[110px] h-8 text-xs bg-input border-border"
@@ -547,6 +803,9 @@ export default function ChatPage() {
                   <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-foreground" onClick={() => setLocation("/wallet")} title="Wallet">
                     <Wallet className="h-4 w-4" />
                   </Button>
+                  <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-foreground" onClick={() => setLocation("/verification")} title="Identity verification">
+                    <BadgeCheck className="h-4 w-4" />
+                  </Button>
                 </>
               )}
               {user.role === "lawyer" && (
@@ -556,8 +815,9 @@ export default function ChatPage() {
               )}
               <button
                 className="h-7 w-7 rounded-full bg-primary/20 text-primary text-xs font-bold flex items-center justify-center hover:bg-primary/30 transition-colors"
-                title={`${user.name} · ${user.role}`}
-                onClick={async () => { await logout(); }}
+                title={`${user.name} · Account & privacy`}
+                aria-label="Account and privacy settings"
+                onClick={() => setLocation("/account")}
               >
                 {user.name.charAt(0).toUpperCase()}
               </button>
@@ -605,29 +865,42 @@ export default function ChatPage() {
                     />
                   </div>
                   <h1 className="text-3xl font-bold text-foreground mb-2 tracking-tight">
-                    The court is always in session.
+                    Get a clearer next step.
                   </h1>
                   <p className="text-muted-foreground max-w-lg mb-3 text-base leading-relaxed">
-                    Adhikaar.AI provides precise, authoritative legal
-                    intelligence grounded entirely in Indian law and the
-                    Constitution of India.
+                    Get general information about Indian law and practical next steps. AI answers can be incomplete or out of date; check official sources and consult an advocate about decisions for your case.
                   </p>
                   <p className="text-muted-foreground/50 text-sm mb-10">
                     Ask in any of the 10 supported languages.
                   </p>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full max-w-2xl">
-                    {COMMON_QUERIES.map((query, i) => (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 w-full max-w-2xl">
+                    {(localDemoEnabled ? DEMO_SCENARIOS : LEGAL_QUESTIONS).map((scenario, i) => (
                       <button
                         key={i}
-                        className="text-left p-4 rounded-xl border border-border bg-card/40 hover:bg-card hover:border-primary/40 transition-all text-sm font-medium shadow-sm hover:shadow-md text-foreground/80 hover:text-foreground group"
-                        onClick={() => handleSendMessage(query)}
+                        className="text-left p-4 rounded-xl border border-border bg-card/60 hover:bg-card hover:border-primary/50 transition-all shadow-sm hover:shadow-md text-foreground group flex flex-col justify-between"
+                        disabled={chatPaused}
+                        onClick={() => localDemoEnabled ? void handleSendMessage(scenario.query) : setInputValue(scenario.query)}
                         data-testid={`button-suggested-${i}`}
                       >
-                        <span className="text-primary mr-2 group-hover:translate-x-0.5 inline-block transition-transform">
-                          &rsaquo;
-                        </span>
-                        {query}
+                        <div>
+                          <div className="flex items-center justify-between gap-2 mb-1.5">
+                            <span className="text-[11px] font-semibold tracking-wider text-primary uppercase">
+                              {scenario.category}
+                            </span>
+                            <Sparkles className="h-3.5 w-3.5 text-primary/60 group-hover:text-primary transition-colors" />
+                          </div>
+                          <div className="font-semibold text-sm text-foreground group-hover:text-primary transition-colors">
+                            {scenario.title}
+                          </div>
+                          <div className="text-xs text-muted-foreground mt-1 line-clamp-2 leading-relaxed">
+                            {scenario.desc}
+                          </div>
+                        </div>
+                        <div className="mt-3 flex items-center gap-1 text-xs text-primary font-medium group-hover:translate-x-1 transition-transform">
+                          <span>{localDemoEnabled ? "Launch Scenario" : "Use this question"}</span>
+                          <span>&rarr;</span>
+                        </div>
                       </button>
                     ))}
                   </div>
@@ -679,13 +952,83 @@ export default function ChatPage() {
                       </div>
                     )}
                   </div>
+                  {msg.role !== "user" && msg.content && (
+                    <>
+                      {/* Response Action Toolbar */}
+                      <div className="mt-1.5 ml-1 flex items-center gap-1.5">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="h-7 px-2.5 text-xs gap-1.5 text-muted-foreground hover:text-foreground hover:bg-muted"
+                          onClick={() => handleCopy(msg.id, msg.content)}
+                        >
+                          {copiedId === msg.id ? (
+                            <Check className="h-3.5 w-3.5 text-green-500" />
+                          ) : (
+                            <Copy className="h-3.5 w-3.5" />
+                          )}
+                          {copiedId === msg.id ? "Copied" : "Copy"}
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="h-7 px-2.5 text-xs gap-1.5 text-muted-foreground hover:text-foreground hover:bg-muted"
+                          onClick={() => handlePrint(msg.content)}
+                        >
+                          <Printer className="h-3.5 w-3.5" />
+                          Print / Save Draft
+                        </Button>
+                      </div>
+
+                      {/* Case Intelligence Graph & Landmark Precedents */}
+                      {localDemoEnabled && detectPrecedents(msg.content).length > 0 && (
+                        <div className="mt-3 ml-1 w-full max-w-[92%] md:max-w-[86%] space-y-2">
+                          <div className="flex items-center gap-1.5 text-xs font-semibold text-primary">
+                            <Scale className="h-3.5 w-3.5" />
+                            <span>Case Intelligence Graph &amp; Landmark Precedents</span>
+                          </div>
+                          {detectPrecedents(msg.content).map((prec: LandmarkPrecedent, pIdx: number) => (
+                            <PrecedentCard key={pIdx} precedent={prec} />
+                          ))}
+                        </div>
+                      )}
+
+                    </>
+                  )}
+                  {msg.role !== "user" && msg.content && (
+                    <div className="mt-2 ml-1 w-full max-w-[92%] md:max-w-[86%] rounded-lg border border-border/60 bg-card/40 px-3 py-2.5">
+                      {msg.sources?.length ? (
+                        <>
+                          <p className="mb-1.5 text-xs font-semibold text-muted-foreground">{localDemoEnabled ? "Source references · local demo enabled" : "Official material retrieved"}</p>
+                          {msg.sources.some(source => source.reviewUnavailable) && (
+                            <p className="mb-2 text-xs text-muted-foreground">A source used in this answer is no longer eligible for retrieval. Check the current official text before relying on this answer.</p>
+                          )}
+                          <ul className="space-y-1">
+                            {msg.sources.map((source, index) => (
+                              <li key={`${source.id}-${index}`} className="text-xs text-muted-foreground">
+                                <a href={source.officialUrl} target="_blank" rel="noreferrer" className="text-primary underline-offset-2 hover:underline">
+                                  [{index + 1}] {source.citation}{source.section ? ` · ${source.section}` : ""}
+                                </a>
+                                {source.sourceAsOf ? ` · Source version: ${source.sourceAsOf}` : ""}
+                                {source.reviewUnavailable ? " · Review unavailable" : ""}
+                              </li>
+                            ))}
+                          </ul>
+                        </>
+                      ) : (
+                        <p className="text-xs text-muted-foreground">No reviewed legal source matched this question. Treat this as general information and check the current official text.</p>
+                      )}
+                    </div>
+                  )}
                 </div>
               ))}
 
               {/* Thinking indicator */}
               {isStreaming &&
                 messages.length > 0 &&
-                messages[messages.length - 1]?.role === "user" && (
+                (messages[messages.length - 1]?.role === "user" ||
+                  (messages[messages.length - 1]?.role === "assistant" &&
+                    !messages[messages.length - 1]?.content)) && (
                   <ThinkingIndicator />
                 )}
 
@@ -696,10 +1039,26 @@ export default function ChatPage() {
           {/* Input Bar */}
           <div className="flex-none p-4 bg-background/90 backdrop-blur-xl border-t border-border">
             <div className="max-w-3xl mx-auto">
+              {chatPaused && (
+                <div className="mb-2 flex items-center justify-between gap-3 rounded-lg border border-border p-3 text-sm text-muted-foreground">
+                  <p role="status">{chatStatus.data?.reason}</p>
+                  <Button size="sm" variant="outline" disabled={chatStatus.isFetching} onClick={() => void chatStatus.refetch()}>Check again</Button>
+                </div>
+              )}
+              {planUsage && (
+                <p className="mb-2 text-center text-xs text-muted-foreground">
+                  {planUsage.remaining} of {planUsage.limit} monthly AI requests remaining
+                  <button className="ml-1 text-primary hover:underline" onClick={() => setLocation("/plans")}>Plans &amp; Usage</button>
+                </p>
+              )}
+              {sourceMatchHint && (
+                <p id="source-match-hint" role="status" className="mb-2 rounded-lg border border-border p-3 text-sm text-muted-foreground">{sourceMatchHint}</p>
+              )}
               <div className="flex items-end gap-2 bg-input border border-border rounded-xl px-3 py-2 focus-within:ring-1 focus-within:ring-primary/60 transition-shadow">
                 <Textarea
                   value={inputValue}
                   onChange={(e) => setInputValue(e.target.value)}
+                  aria-describedby={sourceMatchHint ? "source-match-hint" : undefined}
                   onKeyDown={handleKeyDown}
                   placeholder="Ask your legal question..."
                   className="flex-1 min-h-[40px] max-h-[180px] resize-none bg-transparent border-0 shadow-none focus-visible:ring-0 focus-visible:ring-offset-0 text-sm py-1 px-0 placeholder:text-muted-foreground/50"
@@ -713,12 +1072,13 @@ export default function ChatPage() {
                       ? "bg-primary text-primary-foreground hover:bg-primary/85 shadow-md shadow-primary/20"
                       : "bg-muted text-muted-foreground"
                   }`}
-                  disabled={!inputValue.trim() || isStreaming}
-                  onClick={() => handleSendMessage()}
+                  disabled={isStreaming ? !activeRequest.current : chatPaused || !inputValue.trim()}
+                  onClick={() => isStreaming ? activeRequest.current?.abort() : void handleSendMessage()}
+                  aria-label={isStreaming ? "Stop answer" : "Send question"}
                   data-testid="button-send"
                 >
                   {isStreaming ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
+                    activeRequest.current ? <Square className="h-4 w-4" /> : <Loader2 className="h-4 w-4 animate-spin" />
                   ) : (
                     <ArrowUp className="h-4 w-4" />
                   )}

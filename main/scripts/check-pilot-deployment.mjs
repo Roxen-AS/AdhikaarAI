@@ -1,0 +1,175 @@
+import assert from "node:assert/strict";
+
+const origin = new URL(process.argv[2] ?? "");
+const localCi = origin.protocol === "http:" && origin.hostname === "127.0.0.1";
+if ((!localCi && origin.protocol !== "https:") || origin.username || origin.password
+  || origin.pathname !== "/" || origin.search || origin.hash) {
+  throw new Error("Provide the HTTPS origin of the pilot deployment or a loopback HTTP origin for CI.");
+}
+
+const expectedCommit = process.argv[3]?.toLowerCase();
+if (expectedCommit !== undefined && !/^[a-f0-9]{40}$/.test(expectedCommit)) {
+  throw new Error("Provide the full 40-character Git commit SHA as the optional second argument.");
+}
+
+const testEmail = process.env.PILOT_SMOKE_EMAIL;
+const testPassword = process.env.PILOT_SMOKE_PASSWORD;
+const testRole = process.env.PILOT_SMOKE_ROLE ?? "citizen";
+if (testRole !== "citizen" && testRole !== "lawyer") {
+  throw new Error("PILOT_SMOKE_ROLE must be citizen or lawyer.");
+}
+if (Boolean(testEmail) !== Boolean(testPassword)) {
+  throw new Error("Set both PILOT_SMOKE_EMAIL and PILOT_SMOKE_PASSWORD to test a disposable staging account.");
+}
+if (testEmail && localCi) {
+  throw new Error("The authenticated pilot check requires HTTPS.");
+}
+
+function request(path, options) {
+  return fetch(new URL(path, origin), {
+    ...options,
+    redirect: "error",
+    signal: AbortSignal.timeout(!localCi && path === "/" ? 120_000 : 15_000),
+  });
+}
+
+const home = await request("/");
+assert.equal(home.status, 200, "Homepage status");
+assert.match(home.headers.get("content-type") ?? "", /^text\/html\b/i);
+const html = await home.text();
+assert.match(html, /<title>[^<]*Adhikaar\.AI/i, "Homepage title");
+for (const path of ["/auth", "/verify-email", "/reset-password", "/delete-account"]) {
+  const page = await request(path);
+  assert.equal(page.status, 200, `${path} status`);
+  assert.match(page.headers.get("cache-control") ?? "", /\bno-store\b/i, `${path} shell must not be stored`);
+  assert.equal(await page.text(), html, `${path} serves the same app shell`);
+}
+
+const entry = /<script\b[^>]*\bsrc="([^"]+\.js)"/i.exec(html)?.[1];
+assert.ok(entry && new URL(entry, origin).origin === origin.origin, "Same-origin JavaScript entry");
+const bundle = await request(entry);
+assert.equal(bundle.status, 200, "JavaScript entry status");
+assert.match(bundle.headers.get("content-type") ?? "", /javascript/i);
+await bundle.body?.cancel();
+console.log("Homepage, account routes, and JavaScript entry are served.");
+
+const health = await request("/api/healthz");
+assert.equal(health.status, 200, "Database readiness");
+assert.equal((await health.json()).status, "ok", "Readiness response");
+if (expectedCommit) {
+  const actualCommit = health.headers.get("x-adhikaar-commit");
+  if (actualCommit !== expectedCommit) {
+    console.error(`Deployed API commit mismatch. Expected ${expectedCommit}, received ${actualCommit ?? "no commit header"}.`);
+    process.exitCode = 1;
+  } else {
+    console.log(`Deployed API commit matches ${expectedCommit}.`);
+  }
+}
+if (!process.exitCode) await verifyPilot();
+
+async function verifyPilot() {
+  const signup = await request("/api/auth/signup-status");
+  assert.equal(signup.status, 200, "Signup status endpoint");
+  const { available, inviteOnly } = await signup.json();
+  assert.ok(available === false || (available === true && inviteOnly === true), "Public registration must be closed");
+  assert.equal((await request("/api/lawyers")).status, 503, "Lawyer discovery should be gated");
+  console.log("Database is ready, public signup is closed, and lawyer discovery is gated.");
+
+  const session = await request("/api/auth/me");
+  assert.equal(session.status, 401, "Session endpoint requires authentication");
+  assert.match(session.headers.get("cache-control") ?? "", /\bno-store\b/i, "Session response must not be stored");
+  assert.equal(session.headers.has("set-cookie"), false, "Anonymous session checks must not create a cookie");
+  if (!localCi) {
+    assert.match(home.headers.get("strict-transport-security") ?? "", /\bmax-age=[1-9]\d*/i, "Public pilot must advertise HSTS");
+  }
+  const originlessLogin = await request("/api/auth/login", { method: "POST" });
+  assert.equal(originlessLogin.status, 403, "A state-changing request without an origin must be rejected");
+  const wrongOrigin = await request("/api/auth/login", {
+    method: "OPTIONS",
+    headers: { Origin: "https://untrusted.invalid", "Access-Control-Request-Method": "POST" },
+  });
+  assert.ok(!wrongOrigin.ok, "Untrusted origin preflight must fail");
+  assert.equal(wrongOrigin.headers.has("access-control-allow-origin"), false, "Untrusted origin must not receive CORS access");
+  console.log("Anonymous session access, cache headers, and cross-origin restrictions passed.");
+
+  for (const nativeOrigin of ["https://localhost", "capacitor://localhost"]) {
+    const preflight = await request("/api/auth/login", {
+      method: "OPTIONS",
+      headers: {
+        Origin: nativeOrigin,
+        "Access-Control-Request-Method": "POST",
+        "Access-Control-Request-Headers": "content-type",
+      },
+    });
+    assert.ok(preflight.ok, `Login preflight for ${nativeOrigin}`);
+    assert.equal(preflight.headers.get("access-control-allow-origin"), nativeOrigin);
+    assert.equal(preflight.headers.get("access-control-allow-credentials"), "true");
+    assert.match(preflight.headers.get("access-control-allow-methods") ?? "", /\bPOST\b/);
+    assert.match(preflight.headers.get("access-control-allow-headers") ?? "", /\bcontent-type\b/i);
+  }
+  console.log("Android and iOS login preflights allow credentials.");
+
+
+  if (testEmail && testPassword) {
+    const login = await request("/api/auth/login", {
+      method: "POST",
+      headers: { Origin: origin.origin, "Content-Type": "application/json" },
+      body: JSON.stringify({ email: testEmail, password: testPassword }),
+    });
+    assert.equal(login.status, 200, "The disposable account must be verified and have accepted the current terms");
+    const sessionCookie = login.headers.getSetCookie().find(value => value.startsWith("connect.sid="));
+    assert.ok(sessionCookie, "Login issued a session cookie");
+    const cookie = sessionCookie.split(";", 1)[0];
+    try {
+      assert.ok(/;\s*Secure\b/i.test(sessionCookie), "Session cookie uses Secure");
+      assert.ok(/;\s*HttpOnly\b/i.test(sessionCookie), "Session cookie uses HttpOnly");
+      assert.ok(/;\s*SameSite=None(?:;|$)/i.test(sessionCookie), "Session cookie supports the native app origins");
+      const me = await request("/api/auth/me", { headers: { Cookie: cookie } });
+      assert.equal(me.status, 200, "Session is recognized");
+      const account = await me.json();
+      assert.ok(account.email === testEmail.trim().toLowerCase(), "Session belongs to the test account");
+      assert.equal(account.role, testRole, "Session belongs to the expected account role");
+      assert.ok(!account.isPlatformAdmin, "Use a disposable account without staff permissions");
+      const plans = await request("/api/plans/me", { headers: { Cookie: cookie } });
+      assert.equal(plans.status, 200, "Account can load plan details");
+      const plan = await plans.json();
+      assert.equal(plan.role, testRole, "Plan belongs to the expected account role");
+      assert.equal(plan.currentPlan, "free", "Test account is on Free");
+      assert.equal(plan.upgradeAvailable, false, "Paid upgrades are disabled");
+      const verification = await request("/api/verification/status", { headers: { Cookie: cookie } });
+      assert.equal(verification.status, 200, "Account can load verification status");
+      const verificationState = await verification.json();
+      assert.equal(verificationState.role, testRole, "Verification status belongs to the expected account role");
+      assert.equal(verificationState.status, "unverified", "Use a disposable account with no identity or enrollment verification");
+      if (testRole === "citizen") {
+        assert.equal(verificationState.available, false, "Aadhaar verification is disabled");
+      }
+      const reviewQueue = await request("/api/verification/lawyers/pending", { headers: { Cookie: cookie } });
+      assert.equal(reviewQueue.status, 403, "Only staff can access the enrollment review queue");
+      await reviewQueue.body?.cancel();
+      for (const [path, expectedStatus] of [
+        ["/api/verification/citizen/start", testRole === "citizen" ? 503 : 403],
+        ...testRole === "citizen" ? [["/api/verification/lawyer/submit", 403]] : [],
+        ["/api/wallet/topup", 503],
+        ["/api/wallet/withdraw", 503],
+        ["/api/wallet/pay-consultation", 503],
+      ]) {
+        const response = await request(path, {
+          method: "POST",
+          headers: { Origin: origin.origin, Cookie: cookie },
+        });
+        assert.equal(response.status, expectedStatus, `${path} respects the role and pilot restrictions`);
+        await response.body?.cancel();
+      }
+    } finally {
+      const logout = await request("/api/auth/logout", {
+        method: "POST",
+        headers: { Origin: origin.origin, Cookie: cookie },
+      });
+      assert.equal(logout.status, 200, "Test session signed out");
+    }
+    const ended = await request("/api/auth/me", { headers: { Cookie: cookie } });
+    assert.equal(ended.status, 401, "Signed-out session can no longer access the account");
+    console.log("Authenticated session, Free plan, verification and payment gates, and sign-out passed.");
+  }
+}

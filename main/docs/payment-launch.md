@@ -1,0 +1,44 @@
+# Payments launch plan
+
+## Current state
+
+- Razorpay is the selected gateway for web checkout.
+- In the local web development preview, the wallet retains the operator-provided manual Razorpay link. Production web and native builds show that payments are unavailable. The preview does not reconcile payments or activate paid features.
+- Monthly prices have not been set, and no Razorpay account credentials or plan IDs are configured.
+- `POST /api/wallet/topup`, `/withdraw`, and `/pay-consultation` are intentionally unavailable. Plan upgrades must remain disabled until a verified checkout and webhook flow is shipped.
+- Lawyer plan tier does not affect directory ranking. Paid placement is not sold.
+
+## Web subscriptions
+
+After prices are approved, create four monthly INR plans in Razorpay Subscriptions: citizen Pro/Max and lawyer Pro/Max. Razorpay plan IDs and their amount/currency must be mapped server-side to Adhikaar.AI's fixed entitlements; the client must never choose an amount or entitlement.
+
+Implementation and production checks must include:
+
+1. Create a subscription from the server using the configured plan ID and an authenticated account. Never expose the API secret to the browser or mobile bundle.
+2. Save the local user, role, tier, provider subscription ID, provider status, and billing period before granting paid entitlements.
+3. Verify Checkout signatures server-side against the provider subscription ID saved by the server, not an ID supplied by the browser.
+4. Receive Razorpay webhooks on a raw-body route and validate `X-Razorpay-Signature` using a distinct webhook secret. Deduplicate events and make state updates safe under duplicate and out-of-order deliveries; fetch current provider state before changing entitlements where needed.
+5. Grant/renew a plan only on provider-confirmed active/paid state. Cancellation must stop future renewal and retain access only through the paid period. Provide status, cancellation, failed-payment, refund, and support paths.
+6. Test with Razorpay test-mode credentials and webhooks before enabling live keys. Keep live checkout off until the app's prices, renewal disclosure, cancellation policy, refund/support details, and tax treatment are approved.
+
+Razorpay requires a plan before creating a subscription. Plans are recurring templates with a period and amount, so create and verify the four plans in the Dashboard after pricing is approved. See [Razorpay Create Plan API](https://razorpay.com/docs/api/payments/subscriptions/create-plan/?preferred-country=IN).
+
+## Mobile store billing
+
+Do not embed Razorpay web checkout as the purchase route for digital plan entitlements in the iOS or Google Play app.
+
+- Apple generally requires In-App Purchase for subscriptions that unlock in-app features. Its external-purchase entitlements are limited by storefront and eligibility; get App Review guidance before relying on one. Use StoreKit for iOS unless an approved exception/entitlement applies. See [Apple App Review Guidelines, section 3.1](https://developer.apple.com/app-store/review/guidelines/#payments).
+- Google Play generally requires Play Billing for digital subscriptions. Developers serving India can opt into an alternative billing program alongside Play Billing, subject to enrollment, user experience, reporting, PCI DSS and fraud-reporting requirements. For the initial Android release, use Play Billing unless Adhikaar.AI enrolls and implements the India alternative-billing program. See [Google Play India alternative billing](https://support.google.com/googleplay/android-developer/answer/13306652?hl=en) and [Google Play payments policy](https://support.google.com/googleplay/android-developer/answer/10281818?hl=en).
+- All billing paths must update one server-owned entitlement record so a user receives the same active plan across web, Android, and iOS. Validate store receipts/server notifications before granting mobile entitlements; do not trust a client-side success callback.
+
+Real-time, one-to-one lawyer consultations are a separate payment product and may have different store rules. Keep them out of the subscription checkout until the exact consultation flow has been reviewed against each store's current policy.
+
+## Required before implementation can be enabled
+
+- [ ] Monthly INR price for citizen Pro and Max.
+- [ ] Monthly INR price for lawyer Pro and Max.
+- [ ] Razorpay merchant account approved for recurring subscriptions and test-mode API keys.
+- [ ] Four Razorpay monthly plan IDs, with amounts and INR currency verified against the approved prices.
+- [ ] Webhook URL and a new, dedicated webhook secret; subscribe to the required subscription lifecycle events.
+- [ ] Store billing decision: StoreKit/Google Play Billing for native subscriptions, or documented/enrolled alternative programs where eligible.
+- [ ] Approved renewal, cancellation, refund, tax, and customer-support wording.
