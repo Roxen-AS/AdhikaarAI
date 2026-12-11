@@ -1,7 +1,8 @@
 import { Router, type IRouter } from "express";
-import { and, eq, asc, desc, gt, inArray, sql } from "drizzle-orm";
-import { aiRequestReservations, db, conversations, messages, monthlyUsage, users, type Message } from "@workspace/db";
+import { and, eq, asc, desc, gt, inArray, isNotNull, lte, sql } from "drizzle-orm";
+import { aiRequestReservations, db, conversations, lawyerProfiles, legalSources, messages, monthlyUsage, users, type Message } from "@workspace/db";
 import { currentReviewedSourceIds, hasReviewedLegalMaterial, retrieveLegalSources } from "./sources";
+import { legalSourceReviewCutoff } from "../../lib/legal-source-freshness";
 import { sanitizeLegalAnswer } from "../../lib/legal-answer-integrity";
 import { releaseAiRequest, reserveAiRequest } from "../../plans";
 import {
@@ -417,7 +418,9 @@ router.post("/openai/conversations/:id/messages", async (req, res): Promise<void
   res.flushHeaders();
   const sourceReferences = retrievedSources.map(({ excerpt: _excerpt, ...reference }) => reference);
 
+  const sourceIds = [...new Set(sourceReferences.map(source => source.id))];
   let answerSaved = false;
+  let sourceReviewChanged = false;
   const generation = new AbortController();
   const stopGeneration = () => generation.abort();
   const deadline = setTimeout(stopGeneration, 60_000);
@@ -469,6 +472,28 @@ router.post("/openai/conversations/:id/messages", async (req, res): Promise<void
 
     if (generation.signal.aborted || res.destroyed) throw new Error("Request ended before the answer could be saved");
     const used = await db.transaction(async (tx) => {
+      // Keep successful reviews stable through the answer and quota commit.
+      const now = new Date();
+      const currentSources = await tx.select({ id: legalSources.id })
+        .from(legalSources)
+        .innerJoin(users, eq(users.id, legalSources.reviewedBy))
+        .innerJoin(lawyerProfiles, eq(lawyerProfiles.userId, users.id))
+        .where(and(
+          inArray(legalSources.id, sourceIds),
+          eq(legalSources.status, "active"),
+          gt(legalSources.reviewedAt, legalSourceReviewCutoff(now)),
+          lte(legalSources.reviewedAt, now),
+          sql`nullif(trim(${legalSources.reviewNote}), '') is not null`,
+          isNotNull(legalSources.reviewedContentSha256),
+          eq(users.isPlatformAdmin, true),
+          eq(users.role, "lawyer"),
+          eq(lawyerProfiles.verified, true),
+        ))
+        .for("share");
+      if (currentSources.length !== sourceIds.length) {
+        sourceReviewChanged = true;
+        throw new Error("Source review changed during generation");
+      }
       // Lock the monthly counter before changing a reservation so admission and
       // completion see the same total across concurrent requests.
       const [charged] = await tx.update(monthlyUsage).set({
@@ -515,7 +540,9 @@ router.post("/openai/conversations/:id/messages", async (req, res): Promise<void
       }
     }
     if (!res.destroyed) {
-      res.write(`data: ${JSON.stringify({ error: "The AI could not produce an answer with a reviewed source reference. Try rephrasing your question." })}\n\n`);
+      res.write(`data: ${JSON.stringify({ error: sourceReviewChanged
+        ? "A source review changed while this answer was being prepared. Please try again."
+        : "The AI could not produce an answer with a reviewed source reference. Try rephrasing your question." })}\n\n`);
       res.end();
     }
   } finally {
