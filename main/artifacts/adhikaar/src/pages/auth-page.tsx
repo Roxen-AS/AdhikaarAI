@@ -131,7 +131,6 @@ export default function AuthPage() {
       }
 
       login(data);
-      setLocation(data.isPlatformAdmin ? "/admin/verifications" : data.role === "lawyer" ? "/lawyer/dashboard" : "/");
     } catch {
       toast({ title: "Error", description: "Something went wrong. Try again.", variant: "destructive" });
     } finally {

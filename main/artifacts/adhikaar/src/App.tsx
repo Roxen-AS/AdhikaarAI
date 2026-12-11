@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Button } from "@/components/ui/button";
-import { Switch, Route, Router as WouterRouter, useLocation } from "wouter";
+import { Switch, Route, Router as WouterRouter, useLocation, useSearch } from "wouter";
 import { lazy, Suspense, useEffect, type ComponentType } from "react";
 import { AuthProvider, useAuth } from "@/contexts/AuthContext";
 
@@ -21,6 +21,7 @@ const VerificationAdminPage = lazy(() => import("@/pages/verification-admin-page
 const LegalSourcesAdminPage = lazy(() => import("@/pages/legal-sources-admin-page"));
 const SupportAdminPage = lazy(() => import("@/pages/support-admin-page"));
 const AccountPage = lazy(() => import("@/pages/account-page"));
+const AccountDeletionPage = lazy(() => import("@/pages/account-deletion-page"));
 const VerifyEmailPage = lazy(() => import("@/pages/verify-email-page"));
 const ResetPasswordPage = lazy(() => import("@/pages/reset-password-page"));
 
@@ -70,12 +71,13 @@ function ProtectedRoute({ component: Component }: { component: ComponentType }) 
 function AuthRoute() {
   const { user, loading, sessionUnavailable, retrySession } = useAuth();
   const [, setLocation] = useLocation();
+  const accountRequested = new URLSearchParams(useSearch()).get("next") === "account";
 
   useEffect(() => {
     if (!loading && !sessionUnavailable && user) {
-      setLocation(user.isPlatformAdmin ? "/admin/verifications" : user.role === "lawyer" ? "/lawyer/dashboard" : "/");
+      setLocation(accountRequested ? "/account" : user.isPlatformAdmin ? "/admin/verifications" : user.role === "lawyer" ? "/lawyer/dashboard" : "/", { replace: true });
     }
-  }, [loading, sessionUnavailable, user, setLocation]);
+  }, [accountRequested, loading, sessionUnavailable, user, setLocation]);
 
   if (loading) {
     return <div className="min-h-screen flex items-center justify-center">Loading...</div>;
@@ -103,6 +105,7 @@ function App() {
                 <Route path="/support" component={SupportPage} />
                 <Route path="/verify-email" component={VerifyEmailPage} />
                 <Route path="/reset-password" component={ResetPasswordPage} />
+                <Route path="/delete-account" component={AccountDeletionPage} />
                 <Route path="/auth" component={AuthRoute} />
                 <Route path="/" component={() => <ProtectedRoute component={ChatPage} />} />
                 <Route path="/lawyers" component={() => <ProtectedRoute component={LawyerDirectory} />} />

@@ -34,6 +34,7 @@ function LegalLayout({ title, icon, children }: { title: string; icon: React.Rea
           <Link href="/support" className="hover:text-foreground">Support & contact</Link>
           <Link href="/privacy" className="hover:text-foreground">Privacy policy</Link>
           <Link href="/terms" className="hover:text-foreground">Terms of service</Link>
+          <Link href="/delete-account" className="hover:text-foreground">Delete account</Link>
         </footer>
       </div>
     </main>

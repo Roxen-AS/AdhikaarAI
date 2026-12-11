@@ -20,9 +20,11 @@ assert.equal(home.status, 200, "Homepage status");
 assert.match(home.headers.get("content-type") ?? "", /^text\/html\b/i);
 const html = await home.text();
 assert.match(html, /<title>[^<]*Adhikaar\.AI/i, "Homepage title");
-const auth = await request("/auth");
-assert.equal(auth.status, 200, "Direct sign-in page status");
-assert.equal(await auth.text(), html, "Sign-in route serves the same app shell");
+for (const path of ["/auth", "/delete-account"]) {
+  const page = await request(path);
+  assert.equal(page.status, 200, `${path} status`);
+  assert.equal(await page.text(), html, `${path} serves the same app shell`);
+}
 
 const entry = /<script\b[^>]*\bsrc="([^"]+\.js)"/i.exec(html)?.[1];
 assert.ok(entry && new URL(entry, origin).origin === origin.origin, "Same-origin JavaScript entry");
@@ -30,7 +32,7 @@ const bundle = await request(entry);
 assert.equal(bundle.status, 200, "JavaScript entry status");
 assert.match(bundle.headers.get("content-type") ?? "", /javascript/i);
 await bundle.body?.cancel();
-console.log("Homepage, direct sign-in route, and JavaScript entry are served.");
+console.log("Homepage, sign-in and account deletion routes, and JavaScript entry are served.");
 
 const health = await request("/api/healthz");
 assert.equal(health.status, 200, "Database readiness");
