@@ -32,6 +32,8 @@ Omit `OBJECT_STORAGE_PROVIDER` or set it to `replit` to retain the existing Repl
 
 ## Provider setup still required
 
+With the staging R2 variables set in your local shell, run `node artifacts/api-server/check-r2-storage.mjs` from the app workspace. It writes, lists, reads, and bulk-deletes one synthetic object under the private uploads prefix, then verifies removal. If cleanup cannot be confirmed, it reports the generated key for follow-up. Run the account deletion test with a synthetic staging account separately.
+
 Create the bucket and credentials in the storage provider dashboard, then add the secrets to the API host. The API token needs permission to list, read, write, and delete objects under `private/uploads/`. Scope those permissions to this bucket and prefix. Keep private lawyer documents and profile uploads out of public prefixes. Review quotas and billing limits before onboarding users.
 
 Account deletion removes objects under the user's private `uploads/<userId>/` prefix before deleting the account. On a Cloudflare R2 S3 endpoint, cleanup uses `ListObjectsV2` and `DeleteObjects`, and checks that the prefix is empty. Other S3-compatible endpoints need permission to list and delete object versions and delete markers, and the GCS path requests all object versions. Production account deletion fails closed if `PRIVATE_OBJECT_DIR` is missing or cleanup fails. Verify deletion with a synthetic account and an uploaded photo on the staging bucket. [R2 S3 API compatibility](https://developers.cloudflare.com/r2/api/s3/api/)
