@@ -78,8 +78,14 @@ jobs:
           base="http://127.0.0.1:$PORT"
           curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 "$base/" > /dev/null
           test "$(curl --silent --show-error -o /dev/null -w '%{http_code}' "$base/api/healthz")" = 503
+          node lib/db/src/migration-status.mjs
+          if node lib/db/src/migration-status.mjs --require-current; then
+            echo "A fresh database must fail the release startup check."
+            exit 1
+          fi
           corepack pnpm --filter @workspace/db migration:apply
           corepack pnpm --filter @workspace/db migration:apply
+          node lib/db/src/migration-status.mjs --require-current
           node scripts/check-pilot-deployment.mjs "$base"
           body='{"password":synthetic-body-marker}'
           status="$(curl --silent --show-error -o body-error.json -w '%{http_code}' \

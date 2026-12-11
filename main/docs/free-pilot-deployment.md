@@ -52,7 +52,7 @@ Set `AI_INTEGRATIONS_OPENAI_MODEL` if the primary provider uses a model ID other
 
 The initial SQL migration and Drizzle metadata live in [`lib/db/migrations`](../lib/db/migrations). For a fresh staging database, set `DATABASE_URL` securely to the empty database, run `pnpm --filter @workspace/db migration:apply` from the repository root, then verify `/api/healthz` after deploying the matching API build. The database role used to run migrations needs permission to create the application tables and migration history.
 
-For schema changes, run `pnpm --filter @workspace/db migration:generate --name <change-name>`. Review and commit the SQL and generated metadata together. Generation works offline. Apply reviewed migrations as a deliberate release step before promoting the matching app build.
+For schema changes, run `pnpm --filter @workspace/db migration:generate --name <change-name>`. Review and commit the SQL and generated metadata together. Generation works offline. Apply reviewed migrations as a deliberate release step before promoting the matching app build. The Render start command checks migration history with `--require-current` before starting the API, so pending or mismatched migrations prevent that release from starting.
 
 Run `pnpm --filter @workspace/db migration:status` with the intended `DATABASE_URL` to list pending migrations. `migration:apply` runs the same read-only check automatically and stops before applying SQL if it detects untracked public tables or differing migration history. Coordinate migration runs so only one operator applies them to a given database at a time. After applying, confirm the records match this checkout and check the API health endpoint for schema readiness.
 

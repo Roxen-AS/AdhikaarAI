@@ -10,7 +10,9 @@ services:
       corepack pnpm install --frozen-lockfile --prod=false
       && corepack pnpm --filter @workspace/adhikaar build
       && corepack pnpm --filter @workspace/api-server build
-    startCommand: node --enable-source-maps artifacts/api-server/dist/index.mjs
+    startCommand: >-
+      node lib/db/src/migration-status.mjs --require-current
+      && node --enable-source-maps artifacts/api-server/dist/index.mjs
     healthCheckPath: /api/healthz
     envVars:
       - key: SKIP_INSTALL_DEPS

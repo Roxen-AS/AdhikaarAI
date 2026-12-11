@@ -7,6 +7,7 @@ if (!process.env.DATABASE_URL) {
   process.exit(1);
 }
 
+const requireCurrent = process.argv.includes("--require-current");
 const migrations = new URL("../migrations/", import.meta.url);
 const journal = JSON.parse(await readFile(new URL("meta/_journal.json", migrations), "utf8"));
 const expected = await Promise.all(journal.entries.map(async ({ tag, when }) => {
@@ -44,6 +45,7 @@ try {
     console.error("Migration history exists but the public users table is missing.");
     process.exitCode = 1;
   } else if (applied.length < expected.length) {
+    if (requireCurrent) process.exitCode = 1;
     console.log(`Pending migrations: ${expected.slice(applied.length).map(({ tag }) => tag).join(", ")}`);
   } else {
     console.log(`All ${applied.length} migration records match this checkout. Check API readiness separately.`);
