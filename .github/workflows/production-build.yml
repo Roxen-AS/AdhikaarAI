@@ -229,18 +229,28 @@ jobs:
             if (!choice) throw new Error("No available iPhone simulator was found");
             console.log(choice.udid);
           ')"
-          trap 'gtimeout 20 xcrun simctl shutdown "$device" >/dev/null 2>&1 || true' EXIT
+          simctl() {
+            node -e '
+              const [seconds, ...args] = process.argv.slice(1);
+              const result = require("node:child_process").spawnSync("xcrun", ["simctl", ...args], {
+                timeout: Number(seconds) * 1000, killSignal: "SIGKILL", stdio: "inherit",
+              });
+              if (result.error) console.error(result.error.message);
+              process.exitCode = result.status ?? 1;
+            ' "$@"
+          }
+          trap 'simctl 20 shutdown "$device" >/dev/null 2>&1 || true' EXIT
           echo "Booting iPhone simulator $device"
-          gtimeout 180 xcrun simctl bootstatus "$device" -b
+          simctl 180 bootstatus "$device" -b
           echo "Installing Adhikaar.AI"
-          gtimeout 90 xcrun simctl install "$device" "$app"
+          simctl 90 install "$device" "$app"
           bundle=com.roxenas.adhikaarai
           echo "Launching Adhikaar.AI"
-          gtimeout 45 xcrun simctl launch "$device" "$bundle" | tee "$RUNNER_TEMP/adhikaar-ios-launch.log"
+          simctl 45 launch "$device" "$bundle" | tee "$RUNNER_TEMP/adhikaar-ios-launch.log"
           grep -E "^com\.roxenas\.adhikaarai: [0-9]+$" "$RUNNER_TEMP/adhikaar-ios-launch.log"
           sleep 3
           # A successful termination confirms the app stayed alive after launch.
-          gtimeout 30 xcrun simctl terminate "$device" "$bundle"
+          simctl 30 terminate "$device" "$bundle"
       - name: Package iOS staging simulator app
         if: github.event_name == 'workflow_dispatch'
         run: |
