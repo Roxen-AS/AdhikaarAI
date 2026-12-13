@@ -15,6 +15,24 @@ if (expectedCommit !== undefined && !/^[a-f0-9]{40}$/.test(expectedCommit)) {
 const testEmail = process.env.PILOT_SMOKE_EMAIL;
 const testPassword = process.env.PILOT_SMOKE_PASSWORD;
 const testRole = process.env.PILOT_SMOKE_ROLE ?? "citizen";
+const nativeOrigins = { android: "https://localhost", ios: "capacitor://localhost" };
+const testClient = process.env.PILOT_SMOKE_CLIENT ?? "web";
+if (testClient !== "web" && !Object.hasOwn(nativeOrigins, testClient)) {
+  throw new Error("PILOT_SMOKE_CLIENT must be web, android or ios.");
+}
+const authenticatedOrigin = nativeOrigins[testClient] ?? origin.origin;
+
+async function authenticatedRequest(path, options) {
+  const response = await request(path, {
+    ...options,
+    headers: { Origin: authenticatedOrigin, ...options?.headers },
+  });
+  if (testClient !== "web") {
+    assert.equal(response.headers.get("access-control-allow-origin"), authenticatedOrigin, path);
+    assert.equal(response.headers.get("access-control-allow-credentials"), "true", path);
+  }
+  return response;
+}
 if (testRole !== "citizen" && testRole !== "lawyer") {
   throw new Error("PILOT_SMOKE_ROLE must be citizen or lawyer.");
 }
@@ -102,7 +120,7 @@ async function verifyPilot() {
   assert.deepEqual(await wrongOrigin.json(), { error: "Request origin is not allowed." });
   console.log("Anonymous session access, cache headers, and cross-origin restrictions passed.");
 
-  for (const nativeOrigin of ["https://localhost", "capacitor://localhost"]) {
+  for (const nativeOrigin of Object.values(nativeOrigins)) {
     const preflight = await request("/api/auth/login", {
       method: "OPTIONS",
       headers: {
@@ -121,9 +139,9 @@ async function verifyPilot() {
 
 
   if (testEmail && testPassword) {
-    const login = await request("/api/auth/login", {
+    const login = await authenticatedRequest("/api/auth/login", {
       method: "POST",
-      headers: { Origin: origin.origin, "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ email: testEmail, password: testPassword }),
     });
     assert.equal(login.status, 200, "The disposable account must be verified and have accepted the current terms");
@@ -134,19 +152,19 @@ async function verifyPilot() {
       assert.ok(/;\s*Secure\b/i.test(sessionCookie), "Session cookie uses Secure");
       assert.ok(/;\s*HttpOnly\b/i.test(sessionCookie), "Session cookie uses HttpOnly");
       assert.ok(/;\s*SameSite=None(?:;|$)/i.test(sessionCookie), "Session cookie supports the native app origins");
-      const me = await request("/api/auth/me", { headers: { Cookie: cookie } });
+      const me = await authenticatedRequest("/api/auth/me", { headers: { Cookie: cookie } });
       assert.equal(me.status, 200, "Session is recognized");
       const account = await me.json();
       assert.ok(account.email === testEmail.trim().toLowerCase(), "Session belongs to the test account");
       assert.equal(account.role, testRole, "Session belongs to the expected account role");
       assert.ok(!account.isPlatformAdmin, "Use a disposable account without staff permissions");
-      const plans = await request("/api/plans/me", { headers: { Cookie: cookie } });
+      const plans = await authenticatedRequest("/api/plans/me", { headers: { Cookie: cookie } });
       assert.equal(plans.status, 200, "Account can load plan details");
       const plan = await plans.json();
       assert.equal(plan.role, testRole, "Plan belongs to the expected account role");
       assert.equal(plan.currentPlan, "free", "Test account is on Free");
       assert.equal(plan.upgradeAvailable, false, "Paid upgrades are disabled");
-      const verification = await request("/api/verification/status", { headers: { Cookie: cookie } });
+      const verification = await authenticatedRequest("/api/verification/status", { headers: { Cookie: cookie } });
       assert.equal(verification.status, 200, "Account can load verification status");
       const verificationState = await verification.json();
       assert.equal(verificationState.role, testRole, "Verification status belongs to the expected account role");
@@ -154,21 +172,21 @@ async function verifyPilot() {
       if (testRole === "citizen") {
         assert.equal(verificationState.available, false, "Aadhaar verification is disabled");
       }
-      const support = await request("/api/support/mine", { headers: { Cookie: cookie } });
+      const support = await authenticatedRequest("/api/support/mine", { headers: { Cookie: cookie } });
       assert.equal(support.status, 200, "Account can load support history");
       assert.match(support.headers.get("cache-control") ?? "", /\bno-store\b/i);
       const history = await support.json();
       assert.equal(typeof history.submissionAvailable, "boolean", "Support intake availability is reported");
       assert.deepEqual(history.requests, [], "Use a disposable account without support requests");
       assert.deepEqual(history.events, [], "Disposable account must have no support events");
-      const supportQueue = await request("/api/support/admin", { headers: { Cookie: cookie } });
+      const supportQueue = await authenticatedRequest("/api/support/admin", { headers: { Cookie: cookie } });
       assert.equal(supportQueue.status, 403, "Only staff can access the support queue");
       await supportQueue.body?.cancel();
-      const reviewQueue = await request("/api/verification/lawyers/pending", { headers: { Cookie: cookie } });
+      const reviewQueue = await authenticatedRequest("/api/verification/lawyers/pending", { headers: { Cookie: cookie } });
       assert.equal(reviewQueue.status, 403, "Only staff can access the enrollment review queue");
       await reviewQueue.body?.cancel();
       const readWallet = async () => {
-        const response = await request("/api/wallet", { headers: { Cookie: cookie } });
+        const response = await authenticatedRequest("/api/wallet", { headers: { Cookie: cookie } });
         assert.equal(response.status, 200, "Account can load wallet history");
         assert.match(response.headers.get("cache-control") ?? "", /\bno-store\b/i, "Wallet responses must not be stored");
         return response.json();
@@ -181,23 +199,23 @@ async function verifyPilot() {
         ["/api/wallet/withdraw", 503],
         ["/api/wallet/pay-consultation", 503],
       ]) {
-        const response = await request(path, {
+        const response = await authenticatedRequest(path, {
           method: "POST",
-          headers: { Origin: origin.origin, Cookie: cookie },
+          headers: { Cookie: cookie },
         });
         assert.equal(response.status, expectedStatus, `${path} respects the role and pilot restrictions`);
         await response.body?.cancel();
       }
       assert.deepEqual(await readWallet(), { balance: 0, transactions: [] }, "Disabled payment requests must leave the wallet empty");
     } finally {
-      const logout = await request("/api/auth/logout", {
+      const logout = await authenticatedRequest("/api/auth/logout", {
         method: "POST",
-        headers: { Origin: origin.origin, Cookie: cookie },
+        headers: { Cookie: cookie },
       });
       assert.equal(logout.status, 200, "Test session signed out");
     }
-    const ended = await request("/api/auth/me", { headers: { Cookie: cookie } });
+    const ended = await authenticatedRequest("/api/auth/me", { headers: { Cookie: cookie } });
     assert.equal(ended.status, 401, "Signed-out session can no longer access the account");
-    console.log("Authenticated session, Free plan, verification and payment gates, unchanged wallet, support access, and sign-out passed.");
+    console.log(`Authenticated session (${testClient}), Free plan, verification and payment gates, unchanged wallet, support access, and sign-out passed.`);
   }
 }
