@@ -54,7 +54,12 @@ jobs:
         run: node scripts/check-pilot-deployment.mjs "$STAGING_API_ORIGIN" "$GITHUB_SHA"
       - name: Build and typecheck workspace
         env:
-          NODE_ENV: production
+          NODE
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+            -subj /CN=127.0.0.1 -addext subjectAltName=IP:127.0.0.1 \
+            -keyout "$RUNNER_TEMP/pilot-key.pem" -out "$RUNNER_TEMP/pilot-cert.pem"
+          BASE_URL="$base" node scripts/check-ci-mobile-sessions.mjs \
+            "$RUNNER_TEMP/pilot-key.pem" "$RUNNER_TEMP/pilot-cert.pem"_ENV: production
         run: |
           corepack enable pnpm
           npm run build
@@ -65,7 +70,12 @@ jobs:
         shell: bash
         env:
           DATABASE_URL: postgresql://postgres:local-ci-only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/adhikaar_ci
-          NODE_ENV: production
+          NODE
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+            -subj /CN=127.0.0.1 -addext subjectAltName=IP:127.0.0.1 \
+            -keyout "$RUNNER_TEMP/pilot-key.pem" -out "$RUNNER_TEMP/pilot-cert.pem"
+          BASE_URL="$base" node scripts/check-ci-mobile-sessions.mjs \
+            "$RUNNER_TEMP/pilot-key.pem" "$RUNNER_TEMP/pilot-cert.pem"_ENV: production
           PORT: '39184'
           SERVE_WEB_APP: 'true'
           SESSION_SECRET: local-ci-only
@@ -128,6 +138,11 @@ jobs:
           }
           console.log("Valid signup rejected with HTTP 503 and no account created.");
           NODE
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+            -subj /CN=127.0.0.1 -addext subjectAltName=IP:127.0.0.1 \
+            -keyout "$RUNNER_TEMP/pilot-key.pem" -out "$RUNNER_TEMP/pilot-cert.pem"
+          BASE_URL="$base" node scripts/check-ci-mobile-sessions.mjs \
+            "$RUNNER_TEMP/pilot-key.pem" "$RUNNER_TEMP/pilot-cert.pem"
 
   android:
     needs: build
