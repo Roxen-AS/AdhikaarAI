@@ -117,11 +117,6 @@ router.post("/support", async (req, res): Promise<void> => {
     return true;
   };
 
-  if (!canSubmitSupportRequest()) {
-    res.status(503).json({ error: "In-app support is not accepting requests until a monitored inbox and transactional email are configured. Use the published support contact instead." });
-    return;
-  }
-
   try {
     const [user] = await db.select({ email: users.email, emailVerified: users.emailVerified })
       .from(users).where(eq(users.id, userId));
@@ -130,6 +125,10 @@ router.post("/support", async (req, res): Promise<void> => {
       return;
     }
     if (submissionId && await returnExisting()) return;
+    if (!canSubmitSupportRequest()) {
+      res.status(503).json({ error: "In-app support is not accepting requests until a monitored inbox and transactional email are configured. Use the published support contact instead." });
+      return;
+    }
     const clientIp = req.ip ?? req.socket?.remoteAddress ?? "unknown";
     if (await enforceRateLimits(req, res, [
       { scope: "support:create:user", identifier: String(userId), maxAttempts: 5, windowSeconds: 86_400 },
