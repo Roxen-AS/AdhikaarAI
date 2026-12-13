@@ -97,6 +97,37 @@ jobs:
           test "$status" = 400
           test "$(cat body-error.json)" = '{"error":"Invalid request body."}'
           if grep -q 'synthetic-body-marker' smoke-server.log; then exit 1; fi
+          BASE_URL="$base" node --disable-warning=ExperimentalWarning --input-type=module <<'NODE'
+          import assert from "node:assert/strict";
+          import { createRequire } from "node:module";
+          import { randomUUID } from "node:crypto";
+          import { LEGAL_DOCUMENT_VERSIONS } from "./lib/api-zod/src/legal-acceptance.ts";
+
+          const { Client } = createRequire(new URL("./lib/db/package.json", import.meta.url))("pg");
+          const email = `closed-ci-${randomUUID()}@example.test`;
+          const signup = await fetch(`${process.env.BASE_URL}/api/auth/signup`, {
+            method: "POST",
+            headers: { Origin: "https://pilot.invalid", "Content-Type": "application/json" },
+            body: JSON.stringify({
+              email, name: "Closed signup CI check", role: "citizen", password: randomUUID(),
+              acceptedTerms: true, acknowledgedPrivacyNotice: true,
+              termsVersion: LEGAL_DOCUMENT_VERSIONS.terms,
+              privacyNoticeVersion: LEGAL_DOCUMENT_VERSIONS.privacyNotice,
+            }),
+            signal: AbortSignal.timeout(5000),
+          });
+          assert.equal(signup.status, 503);
+          assert.equal((await signup.json()).signupPaused, true);
+          const db = new Client({ connectionString: process.env.DATABASE_URL, connectionTimeoutMillis: 5000 });
+          await db.connect();
+          try {
+            const result = await db.query("select 1 from users where email = $1", [email]);
+            assert.equal(result.rowCount, 0, "Closed signup must leave no account record");
+          } finally {
+            await db.end();
+          }
+          console.log("Valid signup rejected with HTTP 503 and no account created.");
+          NODE
 
   android:
     needs: build
