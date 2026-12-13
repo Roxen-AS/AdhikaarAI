@@ -152,6 +152,13 @@ async function verifyPilot() {
       const reviewQueue = await request("/api/verification/lawyers/pending", { headers: { Cookie: cookie } });
       assert.equal(reviewQueue.status, 403, "Only staff can access the enrollment review queue");
       await reviewQueue.body?.cancel();
+      const readWallet = async () => {
+        const response = await request("/api/wallet", { headers: { Cookie: cookie } });
+        assert.equal(response.status, 200, "Account can load wallet history");
+        assert.match(response.headers.get("cache-control") ?? "", /\bno-store\b/i, "Wallet responses must not be stored");
+        return response.json();
+      };
+      assert.deepEqual(await readWallet(), { balance: 0, transactions: [] }, "Use a disposable test account with an empty wallet");
       for (const [path, expectedStatus] of [
         ["/api/verification/citizen/start", testRole === "citizen" ? 503 : 403],
         ...testRole === "citizen" ? [["/api/verification/lawyer/submit", 403]] : [],
@@ -166,6 +173,7 @@ async function verifyPilot() {
         assert.equal(response.status, expectedStatus, `${path} respects the role and pilot restrictions`);
         await response.body?.cancel();
       }
+      assert.deepEqual(await readWallet(), { balance: 0, transactions: [] }, "Disabled payment requests must leave the wallet empty");
     } finally {
       const logout = await request("/api/auth/logout", {
         method: "POST",
@@ -175,6 +183,6 @@ async function verifyPilot() {
     }
     const ended = await request("/api/auth/me", { headers: { Cookie: cookie } });
     assert.equal(ended.status, 401, "Signed-out session can no longer access the account");
-    console.log("Authenticated session, Free plan, verification and payment gates, and sign-out passed.");
+    console.log("Authenticated session, Free plan, verification and payment gates, unchanged wallet, and sign-out passed.");
   }
 }
