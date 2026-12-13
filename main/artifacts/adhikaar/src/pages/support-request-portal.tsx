@@ -65,18 +65,21 @@ export default function SupportRequestPortal() {
   const lastSubmission = useRef<{ payload: string; id: string } | null>(null);
 
   const loadRequests = useCallback(async () => {
-    if (!user) return;
+    if (!user) return undefined;
     setLoading(true);
     setError("");
     try {
       const response = await fetch("/api/support/mine", { credentials: "include" });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error ?? "Your requests are unavailable.");
-      setRequests(data.requests ?? []);
+      const rows: RequestRow[] = data.requests ?? [];
+      setRequests(rows);
       setEvents(data.events ?? []);
       setSubmissionAvailable(typeof data.submissionAvailable === "boolean" ? data.submissionAvailable : null);
+      return rows;
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : "Your requests are unavailable.");
+      return undefined;
     } finally {
       setLoading(false);
     }
@@ -102,14 +105,25 @@ export default function SupportRequestPortal() {
         body: JSON.stringify({ category, subject, description, submissionId: lastSubmission.current.id }),
       });
       const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(data.error ?? "Your request could not be submitted.");
+      if (!response.ok || typeof data.reference !== "string") {
+        throw new Error(data.error ?? "Your request could not be confirmed.");
+      }
       lastSubmission.current = null;
       setSubject("");
       setDescription("");
       setNotice(`Request ${data.reference} received. You can track its status below.`);
       await loadRequests();
     } catch (submitError) {
-      setError(submitError instanceof Error ? submitError.message : "Your request could not be submitted.");
+      const attempted = lastSubmission.current;
+      const rows = attempted ? await loadRequests() : undefined;
+      if (attempted && rows?.some((request) => request.id === attempted.id)) {
+        lastSubmission.current = null;
+        setSubject("");
+        setDescription("");
+        setNotice(`Request ${reference(attempted.id)} received. You can track its status below.`);
+      } else {
+        setError(submitError instanceof Error ? submitError.message : "Your request could not be submitted.");
+      }
     } finally {
       setSubmitting(false);
     }
@@ -140,20 +154,19 @@ export default function SupportRequestPortal() {
           {submissionAvailable === true ? <form onSubmit={submit} className="space-y-3 rounded-lg border border-border bg-background p-4">
             <label className="block space-y-1.5 text-sm">
               <span className="text-foreground">Request type</span>
-              <select value={category} onChange={(event) => setCategory(event.target.value)} className="h-10 w-full rounded-md border border-input bg-card px-3 text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
+              <select disabled={submitting} value={category} onChange={(event) => setCategory(event.target.value)} className="h-10 w-full rounded-md border border-input bg-card px-3 text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
                 {categories.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
               </select>
             </label>
             <label className="block space-y-1.5 text-sm">
               <span className="text-foreground">Subject</span>
-              <Input value={subject} onChange={(event) => setSubject(event.target.value)} minLength={4} maxLength={120} required placeholder="Briefly describe the request" />
+              <Input disabled={submitting} value={subject} onChange={(event) => setSubject(event.target.value)} minLength={4} maxLength={120} required placeholder="Briefly describe the request" />
             </label>
             <label className="block space-y-1.5 text-sm">
               <span className="text-foreground">Details</span>
-              <Textarea value={description} onChange={(event) => setDescription(event.target.value)} minLength={20} maxLength={4000} required rows={5} placeholder="Explain what happened and what help you need. Include dates or an app reference if relevant." />
+              <Textarea disabled={submitting} value={description} onChange={(event) => setDescription(event.target.value)} minLength={20} maxLength={4000} required rows={5} placeholder="Explain what happened and what help you need. Include dates or an app reference if relevant." />
               <span className="text-xs text-muted-foreground">{description.length}/4,000 characters. Do not include sensitive identity or payment data.</span>
             </label>
-            {notice && <p role="status" className="text-sm text-primary">{notice}</p>}
             <Button type="submit" disabled={submitting} className="w-full sm:w-auto">
               {submitting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Send className="mr-2 h-4 w-4" />}
               Submit request
@@ -171,6 +184,7 @@ export default function SupportRequestPortal() {
               <h3 className="font-medium text-foreground">Your requests</h3>
               <Button size="sm" variant="ghost" onClick={() => void loadRequests()} disabled={loading} aria-label="Refresh requests"><RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} /></Button>
             </div>
+            {notice && <p role="status" className="text-sm text-primary">{notice}</p>}
             {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
             {loading && requests.length === 0 ? (
               <p className="text-sm text-muted-foreground">Loading requests…</p>
