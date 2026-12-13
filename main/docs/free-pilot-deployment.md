@@ -66,6 +66,12 @@ The baseline creates the application tables from scratch. An existing Neon datab
 
 Use [legal-source-review.md](./legal-source-review.md) to ingest and review source material. The admin review screen is at `/admin/legal-sources`; it requires a deliberately applied schema and a platform administrator with reviewed lawyer enrollment to activate material.
 
+## Session index rollout
+
+The staging release at commit `518039d` checks for exactly four migrations on startup. The last verified app revision that uses those same four migrations is `0f7c82b`. Deploy and verify that revision on staging if the app fixes need to go out separately from the index.
+
+Migration `0004_session_user_lookup` adds an index and leaves stored sessions intact. Once the fifth migration is recorded, four-migration revisions reject the database on startup, including after a free-tier cold start. Schedule the migration and deployment together when a short interruption is acceptable. Confirm Render deployment access and a recoverable database backup before applying the index. Verify migration history with the matching checkout, then verify the deployed commit and health endpoint. If the new deployment fails, resolve it with a revision that accepts all five migrations or use the database recovery plan before redeploying a four-migration revision.
+
 ## What the free pilot tier means
 
 Render's current free web services spin down after 15 minutes without traffic, take about a minute to wake, and share a 750-hour monthly allowance per workspace. Their local filesystem is ephemeral. Adhikaar.AI keeps its durable database in Neon and object files in R2, but the cold start still makes this suitable for a demo or a small, non-urgent pilot—not a reliable public launch or urgent legal service. Review [Render's current free-plan limits](https://render.com/docs/free) before onboarding users, and move to an always-on paid service before relying on the app for time-sensitive legal matters.
