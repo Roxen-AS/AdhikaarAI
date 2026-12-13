@@ -111,25 +111,22 @@ async function issueAuthActionEmail(userId: number, email: string, purpose: Auth
     expiresAt: new Date(Date.now() + (isVerification ? 24 : 1) * 60 * 60 * 1000),
   });
 
-  try {
-    await sendAuthEmail({
-      to: email,
-      subject: isVerification ? "Verify your Adhikaar.AI email" : "Reset your Adhikaar.AI password",
-      text: isVerification
-        ? `Verify your email address by opening this link within 24 hours: ${actionUrl}\n\nIf you did not create an Adhikaar.AI account, you can ignore this email.`
-        : `Reset your Adhikaar.AI password by opening this link within 1 hour: ${actionUrl}\n\nIf you did not request a password reset, you can ignore this email.`,
-      html: isVerification
-        ? `<p>Verify your email address to finish creating your Adhikaar.AI account.</p><p><a href="${actionUrl}">Verify email</a></p><p>This link expires in 24 hours. If you did not create this account, you can ignore this email.</p>`
-        : `<p>A password reset was requested for your Adhikaar.AI account.</p><p><a href="${actionUrl}">Reset password</a></p><p>This link expires in 1 hour. If you did not request this, you can ignore this email.</p>`,
-    });
-  } catch (error) {
-    await db.delete(authActionTokens).where(eq(authActionTokens.tokenHash, tokenHash));
-    throw error;
-  }
+  // Delivery can succeed even if the provider response is lost. Keep the token
+  // valid until its normal expiry so an email that arrives can still be used.
+  await sendAuthEmail({
+    to: email,
+    subject: isVerification ? "Verify your Adhikaar.AI email" : "Reset your Adhikaar.AI password",
+    text: isVerification
+      ? `Verify your email address by opening this link within 24 hours: ${actionUrl}\n\nIf you did not create an Adhikaar.AI account, you can ignore this email.`
+      : `Reset your Adhikaar.AI password by opening this link within 1 hour: ${actionUrl}\n\nIf you did not request a password reset, you can ignore this email.`,
+    html: isVerification
+      ? `<p>Verify your email address to finish creating your Adhikaar.AI account.</p><p><a href="${actionUrl}">Verify email</a></p><p>This link expires in 24 hours. If you did not create this account, you can ignore this email.</p>`
+      : `<p>A password reset was requested for your Adhikaar.AI account.</p><p><a href="${actionUrl}">Reset password</a></p><p>This link expires in 1 hour. If you did not request this, you can ignore this email.</p>`,
+  });
 }
 
-const genericVerificationMessage = "If an unverified account exists for that email, a verification link has been sent.";
-const genericPasswordResetMessage = "If an account exists for that email, password reset instructions have been sent.";
+const genericVerificationMessage = "If an unverified account exists for that email, check your inbox and spam folder for a verification link. If it doesn't arrive, try again later.";
+const genericPasswordResetMessage = "If an account exists for that email, check your inbox and spam folder for password reset instructions. If they don't arrive, try again later.";
 
 function pilotInvitations(): Map<string, string> {
   const invitations = new Map<string, string>();
@@ -280,7 +277,7 @@ router.post("/auth/signup", async (req, res): Promise<void> => {
         res.status(503).json({
           emailVerificationRequired: true,
           email,
-          error: "Your account was created, but we could not send the verification email. Use resend verification or try again later.",
+          error: "Your account was created, but we could not confirm delivery of the verification email. Check your inbox and spam folder, or request a new link.",
         });
         return;
       }
