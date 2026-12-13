@@ -86,24 +86,21 @@ app.use(
     },
   }),
 );
+app.use((req, res, next) => {
+  const origin = req.get("Origin");
+  if (origin && !allowedOrigins.has(origin)) {
+    res.status(403).json({ error: "Request origin is not allowed." });
+    return;
+  }
+  next();
+});
 app.use(cors({
   credentials: true,
   exposedHeaders: ["X-Directory-Has-More", "X-Plan-Result-Limit"],
-  origin(origin, callback) {
-    if (!origin || allowedOrigins.has(origin)) {
-      callback(null, true);
-      return;
-    }
-    callback(new Error("Origin is not allowed by CORS."));
-  },
+  origin: true,
 }));
 app.use((req, res, next) => {
-  if (!isProduction || ["GET", "HEAD", "OPTIONS"].includes(req.method)) {
-    next();
-    return;
-  }
-  const origin = req.get("Origin");
-  if (!origin || !allowedOrigins.has(origin)) {
+  if (isProduction && !req.get("Origin") && !["GET", "HEAD", "OPTIONS"].includes(req.method)) {
     res.status(403).json({ error: "Request origin is not allowed." });
     return;
   }

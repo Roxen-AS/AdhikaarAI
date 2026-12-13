@@ -93,8 +93,9 @@ async function verifyPilot() {
     method: "OPTIONS",
     headers: { Origin: "https://untrusted.invalid", "Access-Control-Request-Method": "POST" },
   });
-  assert.ok(!wrongOrigin.ok, "Untrusted origin preflight must fail");
+  assert.equal(wrongOrigin.status, 403, "Untrusted origin preflight must be forbidden");
   assert.equal(wrongOrigin.headers.has("access-control-allow-origin"), false, "Untrusted origin must not receive CORS access");
+  assert.deepEqual(await wrongOrigin.json(), { error: "Request origin is not allowed." });
   console.log("Anonymous session access, cache headers, and cross-origin restrictions passed.");
 
   for (const nativeOrigin of ["https://localhost", "capacitor://localhost"]) {
