@@ -84,6 +84,10 @@ async function verifyPilot() {
   assert.equal(session.status, 401, "Session endpoint requires authentication");
   assert.match(session.headers.get("cache-control") ?? "", /\bno-store\b/i, "Session response must not be stored");
   assert.equal(session.headers.has("set-cookie"), false, "Anonymous session checks must not create a cookie");
+  const anonymousSupport = await request("/api/support/mine");
+  assert.equal(anonymousSupport.status, 401, "Support history requires authentication");
+  assert.match(anonymousSupport.headers.get("cache-control") ?? "", /\bno-store\b/i);
+  await anonymousSupport.body?.cancel();
   if (!localCi) {
     assert.match(home.headers.get("strict-transport-security") ?? "", /\bmax-age=[1-9]\d*/i, "Public pilot must advertise HSTS");
   }
@@ -150,6 +154,16 @@ async function verifyPilot() {
       if (testRole === "citizen") {
         assert.equal(verificationState.available, false, "Aadhaar verification is disabled");
       }
+      const support = await request("/api/support/mine", { headers: { Cookie: cookie } });
+      assert.equal(support.status, 200, "Account can load support history");
+      assert.match(support.headers.get("cache-control") ?? "", /\bno-store\b/i);
+      const history = await support.json();
+      assert.equal(typeof history.submissionAvailable, "boolean", "Support intake availability is reported");
+      assert.deepEqual(history.requests, [], "Use a disposable account without support requests");
+      assert.deepEqual(history.events, [], "Disposable account must have no support events");
+      const supportQueue = await request("/api/support/admin", { headers: { Cookie: cookie } });
+      assert.equal(supportQueue.status, 403, "Only staff can access the support queue");
+      await supportQueue.body?.cancel();
       const reviewQueue = await request("/api/verification/lawyers/pending", { headers: { Cookie: cookie } });
       assert.equal(reviewQueue.status, 403, "Only staff can access the enrollment review queue");
       await reviewQueue.body?.cancel();
@@ -184,6 +198,6 @@ async function verifyPilot() {
     }
     const ended = await request("/api/auth/me", { headers: { Cookie: cookie } });
     assert.equal(ended.status, 401, "Signed-out session can no longer access the account");
-    console.log("Authenticated session, Free plan, verification and payment gates, unchanged wallet, and sign-out passed.");
+    console.log("Authenticated session, Free plan, verification and payment gates, unchanged wallet, support access, and sign-out passed.");
   }
 }
