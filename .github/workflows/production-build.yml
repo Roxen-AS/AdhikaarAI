@@ -52,16 +52,13 @@ jobs:
         env:
           STAGING_API_ORIGIN: ${{ inputs.android_api_origin }}
         run: node scripts/check-pilot-deployment.mjs "$STAGING_API_ORIGIN" "$GITHUB_SHA"
-      - name: Check TypeScript
-        run: |
-          corepack pnpm run typecheck:libs
-          corepack pnpm -r --filter './artifacts/**' --filter './scripts' --if-present run typecheck
-      - name: Build web app and API
+      - name: Build and typecheck workspace
         env:
           NODE_ENV: production
         run: |
-          corepack pnpm --filter @workspace/adhikaar build
-          corepack pnpm --filter @workspace/api-server build
+          corepack enable pnpm
+          npm run build
+          test -f artifacts/mockup-sandbox/dist/index.html
           test -f artifacts/adhikaar/dist/public/index.html
           test -f artifacts/api-server/dist/index.mjs
       - name: Smoke test production startup and migrations
