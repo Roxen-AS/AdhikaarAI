@@ -25,12 +25,17 @@ if (testEmail && localCi) {
   throw new Error("The authenticated pilot check requires HTTPS.");
 }
 
-function request(path, options) {
-  return fetch(new URL(path, origin), {
+async function request(path, options) {
+  const response = await fetch(new URL(path, origin), {
     ...options,
     redirect: "error",
     signal: AbortSignal.timeout(!localCi && path === "/" ? 120_000 : 15_000),
   });
+  if (response.headers.get("cf-mitigated") === "challenge") {
+    await response.body?.cancel();
+    throw new Error(`The hosting edge challenged ${path} (HTTP ${response.status}). This request did not reach Adhikaar.AI. Check the service from a normal browser and review the hosting edge settings before retrying the smoke test.`);
+  }
+  return response;
 }
 
 const home = await request("/");
