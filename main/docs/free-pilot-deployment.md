@@ -48,6 +48,12 @@ With the three `AI_FALLBACK_*` connection variables configured locally, run `nod
 
 Set `AI_INTEGRATIONS_OPENAI_MODEL` if the primary provider uses a model ID other than the default. To use the Adhikaar model as fallback, first serve it behind an authenticated HTTPS endpoint compatible with streaming OpenAI Chat Completions. Configure `AI_FALLBACK_BASE_URL`, `AI_FALLBACK_API_KEY`, and `AI_FALLBACK_MODEL` in the service environment. Enable `AI_FALLBACK_PRIVACY_REVIEWED=true` after reviewing that endpoint and including it in the Privacy Notice. The main production AI privacy flag also applies. When fallback is configured the primary attempt gets up to 35 seconds, with 60 seconds total across both attempts.
 
+## Neon workspace setup
+
+The app workspace includes a Postgres-only policy in [neon.ts](../neon.ts). From the workspace directory, link the intended Neon project and branch, then run `neon config plan` to review the policy before running `neon deploy`. Neon writes the local branch pin to `.neon` and pulls credentials into `.env.local` when there is no existing `.env`. Both files are ignored by Git.
+
+Use the pooled `DATABASE_URL` for the Render service. For a migration, select the same database and branch in Neon, then set the migration process's `DATABASE_URL` to that branch's direct `DATABASE_URL_UNPOOLED` value. Keep the direct credential in the migration environment and enter the pooled credential in Render's Environment page. Apply the migrations before deploying and use the health endpoint to verify the deployed API can connect.
+
 ## Database migrations
 
 The initial SQL migration and Drizzle metadata live in [`lib/db/migrations`](../lib/db/migrations). For a fresh staging database, set `DATABASE_URL` securely to the empty database, run `pnpm --filter @workspace/db migration:apply` from the repository root, then verify `/api/healthz` after deploying the matching API build. The database role used to run migrations needs permission to create the application tables and migration history.
