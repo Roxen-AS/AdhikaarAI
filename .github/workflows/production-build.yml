@@ -213,7 +213,7 @@ jobs:
           xcodebuild -version
           xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug \
             -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/adhikaar-ios" \
-            CODE_SIGNING_ALLOWED=NO build
+            CODE_SIGN_IDENTITY=- build
           test -f "$RUNNER_TEMP/adhikaar-ios/Build/Products/Debug-iphonesimulator/App.app/public/index.html"
       - name: Install and launch iOS app in simulator
         shell: bash
@@ -229,15 +229,18 @@ jobs:
             if (!choice) throw new Error("No available iPhone simulator was found");
             console.log(choice.udid);
           ')"
-          trap 'xcrun simctl shutdown "$device" >/dev/null 2>&1 || true' EXIT
-          xcrun simctl bootstatus "$device" -b
-          xcrun simctl install "$device" "$app"
+          trap 'gtimeout 20 xcrun simctl shutdown "$device" >/dev/null 2>&1 || true' EXIT
+          echo "Booting iPhone simulator $device"
+          gtimeout 180 xcrun simctl bootstatus "$device" -b
+          echo "Installing Adhikaar.AI"
+          gtimeout 90 xcrun simctl install "$device" "$app"
           bundle=com.roxenas.adhikaarai
-          xcrun simctl launch "$device" "$bundle" | tee "$RUNNER_TEMP/adhikaar-ios-launch.log"
+          echo "Launching Adhikaar.AI"
+          gtimeout 45 xcrun simctl launch "$device" "$bundle" | tee "$RUNNER_TEMP/adhikaar-ios-launch.log"
           grep -E "^com\.roxenas\.adhikaarai: [0-9]+$" "$RUNNER_TEMP/adhikaar-ios-launch.log"
           sleep 3
           # A successful termination confirms the app stayed alive after launch.
-          xcrun simctl terminate "$device" "$bundle"
+          gtimeout 30 xcrun simctl terminate "$device" "$bundle"
       - name: Package iOS staging simulator app
         if: github.event_name == 'workflow_dispatch'
         run: |
