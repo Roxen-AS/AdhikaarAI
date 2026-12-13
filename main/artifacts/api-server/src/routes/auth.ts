@@ -536,39 +536,41 @@ router.delete("/auth/account", async (req, res): Promise<void> => {
       { scope: "auth:delete-account:ip", identifier: ip, maxAttempts: 10, windowSeconds: 3600 },
     ])) return;
 
-    const [account] = await db.select({
-      passwordHash: users.passwordHash,
-      isPlatformAdmin: users.isPlatformAdmin,
-      subscriptionPlan: users.subscriptionPlan,
-      subscriptionStatus: users.subscriptionStatus,
-    }).from(users).where(eq(users.id, userId));
+    const [account] = await db.select({ passwordHash: users.passwordHash })
+      .from(users).where(eq(users.id, userId));
     if (!account) { res.status(401).json({ error: "Not authenticated" }); return; }
     if (!await bcrypt.compare(password, account.passwordHash)) {
       res.status(401).json({ error: "Password is incorrect." });
       return;
     }
-    if (account.isPlatformAdmin) {
-      res.status(409).json({ error: "Platform administrator accounts cannot be deleted here. Transfer or remove administrator access first." });
-      return;
-    }
-    if (account.subscriptionStatus === "active" && account.subscriptionPlan !== "free") {
-      res.status(409).json({ error: "Cancel your active paid plan before deleting your account." });
-      return;
-    }
 
-    const [wallet] = await db.select({ balance: wallets.balance }).from(wallets).where(eq(wallets.userId, userId));
-    const [transaction] = await db.select({ id: walletTransactions.id }).from(walletTransactions)
-      .where(eq(walletTransactions.userId, userId)).limit(1);
-    if ((wallet?.balance ?? 0) !== 0 || transaction) {
-      res.status(409).json({ error: "Your account has wallet or payment records that need review before deletion. Contact support to continue." });
-      return;
-    }
-
-    await db.transaction(async (tx) => {
+    const blocked = await db.transaction(async (tx) => {
       // Profile uploads lock this same account row before writing to storage.
-      const [lockedAccount] = await tx.select({ id: users.id }).from(users)
-        .where(eq(users.id, userId)).for("update");
-      if (!lockedAccount) return;
+      const [lockedAccount] = await tx.select({
+        passwordHash: users.passwordHash,
+        isPlatformAdmin: users.isPlatformAdmin,
+        subscriptionPlan: users.subscriptionPlan,
+        subscriptionStatus: users.subscriptionStatus,
+      }).from(users).where(eq(users.id, userId)).for("update");
+      if (!lockedAccount) return null;
+      // A reset may have replaced the password while bcrypt was running or while waiting for the lock.
+      if (lockedAccount.passwordHash !== account.passwordHash) {
+        return { status: 401, error: "Your password changed. Sign in again to delete your account." };
+      }
+      if (lockedAccount.isPlatformAdmin) {
+        return { status: 409, error: "Platform administrator accounts cannot be deleted here. Transfer or remove administrator access first." };
+      }
+      if (lockedAccount.subscriptionStatus === "active" && lockedAccount.subscriptionPlan !== "free") {
+        return { status: 409, error: "Cancel your active paid plan before deleting your account." };
+      }
+
+      const [wallet] = await tx.select({ balance: wallets.balance }).from(wallets).where(eq(wallets.userId, userId));
+      const [transaction] = await tx.select({ id: walletTransactions.id }).from(walletTransactions)
+        .where(eq(walletTransactions.userId, userId)).limit(1);
+      if ((wallet?.balance ?? 0) !== 0 || transaction) {
+        return { status: 409, error: "Your account has wallet or payment records that need review before deletion. Contact support to continue." };
+      }
+
       await objectStorageService.deleteUserUploads(userId);
       // Conversations use ON DELETE SET NULL to support other retention cases;
       // explicitly remove them here so private chat content cannot be orphaned.
@@ -577,7 +579,12 @@ router.delete("/auth/account", async (req, res): Promise<void> => {
       // for this account before cascading the account's other records.
       await tx.delete(sessions).where(sql`${sessions.sess} ->> 'userId' = ${String(userId)}`);
       await tx.delete(users).where(eq(users.id, userId));
+      return null;
     });
+    if (blocked) {
+      res.status(blocked.status).json({ error: blocked.error });
+      return;
+    }
 
     req.session.destroy((err: Error | null) => {
       if (err) req.log.warn({ err }, "Deleted account session cleanup failed");
