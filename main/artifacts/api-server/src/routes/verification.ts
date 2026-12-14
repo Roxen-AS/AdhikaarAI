@@ -69,17 +69,33 @@ router.post("/verification/lawyer/submit", async (req, res): Promise<void> => {
     return;
   }
   try {
-    const [existing] = await db.select({
-      status: lawyerProfiles.verificationStatus,
-      verified: lawyerProfiles.verified,
-    }).from(lawyerProfiles).where(eq(lawyerProfiles.userId, req.session.userId!));
+    const userId = req.session.userId!;
+    const readEnrollment = async () => {
+      const [profile] = await db.select({
+        status: lawyerProfiles.verificationStatus,
+        verified: lawyerProfiles.verified,
+        barId: lawyerProfiles.barId,
+        barCouncil: lawyerProfiles.barCouncil,
+        submittedAt: lawyerProfiles.verificationSubmittedAt,
+      }).from(lawyerProfiles).where(eq(lawyerProfiles.userId, userId));
+      return profile;
+    };
+    const existing = await readEnrollment();
     if (!existing) { res.status(404).json({ error: "Lawyer profile not found" }); return; }
     if (existing.verified || existing.status === "verified") {
       res.status(409).json({ error: "This lawyer profile has already been verified." });
       return;
     }
+    const confirmPendingSubmission = (profile: Awaited<ReturnType<typeof readEnrollment>>) => {
+      if (!profile || profile.verified || profile.status !== "pending"
+        || profile.barId !== barId || profile.barCouncil !== barCouncil) return false;
+      res.json({ status: profile.status, submittedAt: profile.submittedAt });
+      return true;
+    };
     if (existing.status === "pending") {
-      res.status(409).json({ error: "Your verification submission is already under review." });
+      if (!confirmPendingSubmission(existing)) {
+        res.status(409).json({ error: "Your verification submission is already under review." });
+      }
       return;
     }
 
@@ -106,7 +122,9 @@ router.post("/verification/lawyer/submit", async (req, res): Promise<void> => {
       verificationSubmittedAt: lawyerProfiles.verificationSubmittedAt,
     });
     if (!profile) {
-      res.status(409).json({ error: "Your enrollment status changed. Refresh before submitting again." });
+      if (!confirmPendingSubmission(await readEnrollment())) {
+        res.status(409).json({ error: "Your enrollment status changed. Refresh before submitting again." });
+      }
       return;
     }
     res.json({ status: profile.verificationStatus, submittedAt: profile.verificationSubmittedAt });
