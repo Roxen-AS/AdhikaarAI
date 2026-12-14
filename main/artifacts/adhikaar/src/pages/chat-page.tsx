@@ -269,7 +269,12 @@ export default function ChatPage() {
       return response.json();
     },
   });
-  const chatPaused = chatStatus.data?.available === false;
+  const chatPaused = !localDemoEnabled && (chatStatus.isError || chatStatus.data?.available !== true);
+  const chatPauseReason = chatStatus.isError
+    ? "Could not check whether legal chat is available. Check again before entering a question."
+    : chatStatus.data?.available === false
+      ? chatStatus.data.reason ?? "Legal chat is temporarily unavailable."
+      : "Checking whether legal chat is available…";
 
   useEffect(() => {
     if (!user) return;
@@ -1041,7 +1046,7 @@ export default function ChatPage() {
             <div className="max-w-3xl mx-auto">
               {chatPaused && (
                 <div className="mb-2 flex items-center justify-between gap-3 rounded-lg border border-border p-3 text-sm text-muted-foreground">
-                  <p role="status">{chatStatus.data?.reason}</p>
+                  <p id="legal-chat-status" role="status">{chatPauseReason}</p>
                   <Button size="sm" variant="outline" disabled={chatStatus.isFetching} onClick={() => void chatStatus.refetch()}>Check again</Button>
                 </div>
               )}
@@ -1058,9 +1063,10 @@ export default function ChatPage() {
                 <Textarea
                   value={inputValue}
                   onChange={(e) => setInputValue(e.target.value)}
-                  aria-describedby={sourceMatchHint ? "source-match-hint" : undefined}
+                  aria-describedby={chatPaused ? "legal-chat-status" : sourceMatchHint ? "source-match-hint" : undefined}
                   onKeyDown={handleKeyDown}
-                  placeholder="Ask your legal question..."
+                  placeholder={chatPaused ? "Legal chat is unavailable" : "Ask your legal question..."}
+                  readOnly={chatPaused}
                   className="flex-1 min-h-[40px] max-h-[180px] resize-none bg-transparent border-0 shadow-none focus-visible:ring-0 focus-visible:ring-offset-0 text-sm py-1 px-0 placeholder:text-muted-foreground/50"
                   disabled={isStreaming}
                   data-testid="input-message"
