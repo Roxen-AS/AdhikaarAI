@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { LEGAL_DOCUMENT_VERSIONS } from "../lib/api-zod/src/legal-acceptance.ts";
 
 const origin = new URL(process.argv[2] ?? "");
 const localCi = origin.protocol === "http:" && origin.hostname === "127.0.0.1";
@@ -102,6 +104,27 @@ async function verifyPilot() {
   assert.ok(available === false || (available === true && inviteOnly === true), "Public registration must be closed");
   assert.equal((await request("/api/lawyers")).status, 503, "Lawyer discovery should be gated");
   console.log("Database is ready, public signup is closed, and lawyer discovery is gated.");
+
+  if (inviteOnly === true) {
+    const uninvited = await request("/api/auth/signup", {
+      method: "POST",
+      headers: { Origin: origin.origin, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: `pilot-gate-${randomUUID()}@example.test`,
+        password: randomUUID(),
+        name: "Synthetic pilot gate check",
+        role: "citizen",
+        acceptedTerms: true,
+        acknowledgedPrivacyNotice: true,
+        termsVersion: LEGAL_DOCUMENT_VERSIONS.terms,
+        privacyNoticeVersion: LEGAL_DOCUMENT_VERSIONS.privacyNotice,
+      }),
+    });
+    const status = uninvited.status;
+    await uninvited.body?.cancel();
+    assert.equal(status, 403, "Invite-only signup must reject an otherwise valid request without an invitation");
+    console.log("Invite-only signup rejected an uninvited account request.");
+  }
 
   const session = await request("/api/auth/me");
   assert.equal(session.status, 401, "Session endpoint requires authentication");
