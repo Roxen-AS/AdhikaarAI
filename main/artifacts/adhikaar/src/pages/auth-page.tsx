@@ -43,7 +43,11 @@ export default function AuthPage() {
     if (tab !== "signup" || forgotPassword || resendMode) return;
     let active = true;
     const controller = new AbortController();
-    const timeout = window.setTimeout(() => controller.abort(), 12_000);
+    // A native client may be the first request to wake the staging API.
+    const slowNotice = window.setTimeout(() => {
+      setSignupStatusMessage("The service is taking longer to respond. We’re still checking account setup…");
+    }, 10_000);
+    const timeout = window.setTimeout(() => controller.abort(), 120_000);
     setCheckingSignup(true);
     setSignupAvailable(false);
     setSignupStatusMessage("Checking account setup…");
@@ -67,11 +71,13 @@ export default function AuthPage() {
         setSignupStatusMessage("We couldn’t check whether account creation is available.");
       })
       .finally(() => {
+        window.clearTimeout(slowNotice);
         window.clearTimeout(timeout);
         if (active) setCheckingSignup(false);
       });
     return () => {
       active = false;
+      window.clearTimeout(slowNotice);
       window.clearTimeout(timeout);
       controller.abort();
     };
@@ -336,7 +342,7 @@ export default function AuthPage() {
               ) : tab === "login" ? (
                 "Sign In"
               ) : !signupAvailable ? (
-                "Sign-up unavailable"
+                checkingSignup ? "Checking availability…" : "Sign-up unavailable"
               ) : (
                 `Create ${role === "lawyer" ? "Lawyer" : "Citizen"} Account`
               )}
