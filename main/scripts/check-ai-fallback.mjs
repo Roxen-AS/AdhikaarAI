@@ -10,21 +10,29 @@ async function checkFallback() {
     throw new Error("Use an HTTPS model API base URL, or loopback HTTP for a local test.");
   }
   endpoint.pathname = endpoint.pathname.replace(/\/+$/, "") + "/chat/completions";
-  const response = await fetch(endpoint, {
+  const body = JSON.stringify({
+    model: AI_FALLBACK_MODEL.trim(),
+    messages: [{ role: "user", content: "This is a synthetic connectivity test. Reply with the word ready." }],
+    max_tokens: 64,
+    stream: true,
+  });
+  const request = (apiKey) => fetch(endpoint, {
     method: "POST",
     redirect: "error",
     headers: {
-      "Authorization": `Bearer ${AI_FALLBACK_API_KEY.trim()}`,
       "Content-Type": "application/json",
+      ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
     },
-    body: JSON.stringify({
-      model: AI_FALLBACK_MODEL.trim(),
-      messages: [{ role: "user", content: "This is a synthetic connectivity test. Reply with the word ready." }],
-      max_tokens: 64,
-      stream: true,
-    }),
+    body,
     signal: AbortSignal.timeout(25_000),
   });
+
+  const anonymous = await request();
+  const denied = anonymous.status === 401 || anonymous.status === 403;
+  await anonymous.body?.cancel();
+  if (!denied) throw new Error(`Fallback must reject requests without an API key. Received HTTP ${anonymous.status}.`);
+
+  const response = await request(AI_FALLBACK_API_KEY.trim());
   if (!response.ok) throw new Error(`Fallback endpoint returned HTTP ${response.status}.`);
   if (!response.body || !/^text\/event-stream\b/i.test(response.headers.get("content-type") ?? "")) {
     throw new Error("Fallback endpoint did not return an event stream.");
