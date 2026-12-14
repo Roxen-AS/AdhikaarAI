@@ -81,30 +81,31 @@ export default function LegalSourcesAdminPage() {
       if (!response.ok) throw new Error(data.error ?? "The legal source queue is unavailable.");
       setSources(data.sources ?? []);
       setQualifiedLawyer(data.qualifiedLawyer === true);
-      if (selectedId === null && data.sources?.length) setSelectedId(data.sources[0].id);
+      setSelectedId(current => current ?? data.sources?.[0]?.id ?? null);
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : "The legal source queue is unavailable.");
     } finally {
       setLoading(false);
     }
-  }, [selectedId]);
+  }, []);
 
-  const loadDetail = useCallback(async (id: number) => {
+  const loadDetail = useCallback(async (id: number, signal?: AbortSignal) => {
     setDetailLoading(true);
     setError("");
     setDetail(null);
     setReviewNote("");
     setConfirmed(false);
     try {
-      const response = await fetch(`/api/legal-sources/${id}`, { credentials: "include" });
+      const response = await fetch(`/api/legal-sources/${id}`, { credentials: "include", signal });
       const data = await response.json().catch(() => ({}));
+      if (signal?.aborted) return;
       if (!response.ok) throw new Error(data.error ?? "The legal source could not be loaded.");
       setDetail(data);
       setQualifiedLawyer(data.qualifiedLawyer === true);
     } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : "The legal source could not be loaded.");
+      if (!signal?.aborted) setError(loadError instanceof Error ? loadError.message : "The legal source could not be loaded.");
     } finally {
-      setDetailLoading(false);
+      if (!signal?.aborted) setDetailLoading(false);
     }
   }, []);
 
@@ -117,11 +118,14 @@ export default function LegalSourcesAdminPage() {
   }, [user?.isPlatformAdmin, loadQueue]);
 
   useEffect(() => {
-    if (selectedId !== null) void loadDetail(selectedId);
+    if (selectedId === null) return;
+    const request = new AbortController();
+    void loadDetail(selectedId, request.signal);
+    return () => request.abort();
   }, [selectedId, loadDetail]);
 
   const saveReview = async (status: "active" | "archived") => {
-    if (!detail) return;
+    if (!detail || detail.source.id !== selectedId || busy) return;
     if (reviewNote.trim().length < 30) {
       setError("Write a review note of at least 30 characters.");
       return;
@@ -186,7 +190,7 @@ export default function LegalSourcesAdminPage() {
               {loading && <div className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Loading sources…</div>}
               {!loading && sources.length === 0 && <p className="text-sm text-muted-foreground">No source text has been ingested yet.</p>}
               {sources.map((source) => (
-                <button key={source.id} type="button" onClick={() => setSelectedId(source.id)} className={`w-full rounded-md border p-3 text-left transition-colors hover:bg-muted/60 ${selectedId === source.id ? "border-primary bg-muted/50" : "border-border"}`}>
+                <button key={source.id} type="button" disabled={busy} onClick={() => setSelectedId(source.id)} className={`w-full rounded-md border p-3 text-left transition-colors hover:bg-muted/60 ${selectedId === source.id ? "border-primary bg-muted/50" : "border-border"}`}>
                   <span className="block text-sm font-medium">{source.title}</span>
                   <span className="mt-1 block text-xs text-muted-foreground">{source.citation}</span>
                   <span className="mt-2 inline-flex rounded-full bg-muted px-2 py-0.5 text-xs capitalize">{source.reviewDue ? "Review due" : source.status}</span>
@@ -196,9 +200,9 @@ export default function LegalSourcesAdminPage() {
           </Card>
 
           <section className="min-w-0 space-y-5">
-            {detailLoading && <Card><CardContent className="flex items-center gap-2 p-6 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Loading source text…</CardContent></Card>}
+            {(detailLoading || (detail && detail.source.id !== selectedId)) && <Card><CardContent className="flex items-center gap-2 p-6 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Loading source text…</CardContent></Card>}
             {!detail && !detailLoading && <Card><CardContent className="p-6 text-sm text-muted-foreground">Select a source to inspect its exact imported text and review history.</CardContent></Card>}
-            {detail && !detailLoading && <>
+            {detail && detail.source.id === selectedId && !detailLoading && <>
               <Card>
                 <CardHeader>
                   <div className="flex flex-wrap items-start justify-between gap-3">
