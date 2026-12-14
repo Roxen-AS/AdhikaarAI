@@ -72,6 +72,7 @@ jobs:
           RENDER_EXTERNAL_HOSTNAME: pilot.invalid
           RENDER_GIT_COMMIT: ${{ github.sha }}
           LEGAL_DOCUMENTS_FINALIZED: 'false'
+          AI_PROVIDER_PRIVACY_REVIEWED: 'false'
           PUBLIC_SIGNUP_ENABLED: 'false'
           LAWYER_DIRECTORY_ENABLED: 'false'
         run: |

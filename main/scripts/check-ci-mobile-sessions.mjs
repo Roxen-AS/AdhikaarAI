@@ -50,15 +50,28 @@ try {
       "insert into user_legal_acceptances (user_id, document_type, document_version) values ($1, 'terms', $2), ($1, 'privacy_notice', $3)",
       [id, LEGAL_DOCUMENT_VERSIONS.terms, LEGAL_DOCUMENT_VERSIONS.privacyNotice],
     );
+    const { rows: [conversation] } = await db.query(
+      "insert into conversations (user_id, title, mode, language) values ($1, 'Synthetic AI privacy check', $2, 'en') returning id",
+      [id, role],
+    );
     const origin = `https://127.0.0.1:${proxy.address().port}`;
     const child = spawn(process.execPath, ["scripts/check-pilot-deployment.mjs", origin, process.env.RENDER_GIT_COMMIT], {
       stdio: "inherit",
       env: {
         ...process.env, NODE_EXTRA_CA_CERTS: process.argv[3], PILOT_SMOKE_EMAIL: email,
         PILOT_SMOKE_PASSWORD: password, PILOT_SMOKE_ROLE: role, PILOT_SMOKE_CLIENT: mobile,
+        PILOT_SMOKE_EXPECT_AI_PAUSED: "true", PILOT_SMOKE_EXISTING_CONVERSATION: String(conversation.id),
       },
     });
     assert.equal((await once(child, "exit"))[0], 0, `${mobile} authenticated pilot check`);
+    const { rows: [stored] } = await db.query(`
+      select (select count(*)::int from conversations where user_id = $1) as conversations,
+             (select count(*)::int from messages where conversation_id = $2) as messages,
+             (select count(*)::int from monthly_usage where user_id = $1) as usage,
+             (select count(*)::int from ai_request_reservations where user_id = $1) as reservations
+    `, [id, conversation.id]);
+    assert.deepEqual(stored, { conversations: 1, messages: 0, usage: 0, reservations: 0 });
+    console.log(`${mobile}: paused AI left conversation history and usage unchanged.`);
   }
 } finally {
   if (proxy.listening) await new Promise((resolve) => proxy.close(resolve));

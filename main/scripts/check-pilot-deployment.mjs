@@ -158,6 +158,30 @@ async function verifyPilot() {
       assert.ok(account.email === testEmail.trim().toLowerCase(), "Session belongs to the test account");
       assert.equal(account.role, testRole, "Session belongs to the expected account role");
       assert.ok(!account.isPlatformAdmin, "Use a disposable account without staff permissions");
+      if (process.env.PILOT_SMOKE_EXPECT_AI_PAUSED === "true") {
+        const status = await authenticatedRequest("/api/openai/status", { headers: { Cookie: cookie } });
+        assert.equal(status.status, 200);
+        const ai = await status.json();
+        assert.equal(ai.available, false, "AI must remain paused until provider review");
+        assert.match(ai.reason, /provider.*reviewed/i);
+        const newConversation = await authenticatedRequest("/api/openai/conversations", {
+          method: "POST",
+          headers: { Cookie: cookie, "Content-Type": "application/json" },
+          body: JSON.stringify({ title: "Synthetic AI privacy check", mode: testRole, language: "en" }),
+        });
+        assert.equal(newConversation.status, 503, "Unreviewed AI provider must block new conversations");
+        assert.deepEqual(await newConversation.json(), { error: ai.reason });
+        const conversationId = process.env.PILOT_SMOKE_EXISTING_CONVERSATION;
+        if (conversationId) {
+          const message = await authenticatedRequest(`/api/openai/conversations/${conversationId}/messages`, {
+            method: "POST",
+            headers: { Cookie: cookie, "Content-Type": "application/json" },
+            body: JSON.stringify({ content: "Synthetic AI privacy check", mode: testRole, language: "en" }),
+          });
+          assert.equal(message.status, 503, "Unreviewed AI provider must block existing conversations");
+          assert.deepEqual(await message.json(), { error: ai.reason });
+        }
+      }
       const plans = await authenticatedRequest("/api/plans/me", { headers: { Cookie: cookie } });
       assert.equal(plans.status, 200, "Account can load plan details");
       const plan = await plans.json();
