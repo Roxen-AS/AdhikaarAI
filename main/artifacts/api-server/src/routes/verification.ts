@@ -193,6 +193,10 @@ router.post("/verification/lawyer/:userId/review", async (req, res): Promise<voi
     res.status(400).json({ error: "Approval requires a State Bar Council roll entry or direct confirmation from that Council." });
     return;
   }
+  if (status === "verified" && req.body?.confirmedEnrollmentMatch !== true) {
+    res.status(400).json({ error: "Confirm that the name, enrollment ID, and current status match the State Bar Council record." });
+    return;
+  }
   const evidenceReference = typeof req.body?.evidenceReference === "string" ? req.body.evidenceReference.trim() : "";
   if (evidenceReference.length < 8 || evidenceReference.length > 1000 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(evidenceReference)) {
     res.status(400).json({ error: "Add a source URL or a concise Council reference and date (8 to 1,000 characters)." });

@@ -40,6 +40,7 @@ export default function VerificationAdminPage() {
   const [reviews, setReviews] = useState<ReviewEvent[]>([]);
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [evidenceTypes, setEvidenceTypes] = useState<Record<string, EvidenceType | "">>({});
+  const [confirmedMatches, setConfirmedMatches] = useState<Record<string, boolean>>({});
   const [evidenceReferences, setEvidenceReferences] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
@@ -101,6 +102,10 @@ export default function VerificationAdminPage() {
       setLoadError("A profile can only be approved after checking the State Bar Council roll or receiving direct Council confirmation.");
       return;
     }
+    if (status === "verified" && !confirmedMatches[reviewKey(lawyer)]) {
+      setLoadError("Confirm that the name, enrollment ID, and current status match the State Bar Council record.");
+      return;
+    }
     if ((evidenceReferences[reviewKey(lawyer)] ?? "").trim().length < 8) {
       setLoadError("Add the official source URL or Council reference and date.");
       return;
@@ -117,6 +122,7 @@ export default function VerificationAdminPage() {
           expectedRevision: lawyer.reviewedAt ?? lawyer.submittedAt,
           note: notes[reviewKey(lawyer)] ?? "",
           evidenceType,
+          confirmedEnrollmentMatch: status === "verified" && confirmedMatches[reviewKey(lawyer)] === true,
           evidenceReference: evidenceReferences[reviewKey(lawyer)] ?? "",
         }),
       });
@@ -189,7 +195,7 @@ export default function VerificationAdminPage() {
                     <select
                       id={`evidence-type-${lawyer.userId}`}
                       value={evidenceTypes[reviewKey(lawyer)] ?? ""}
-                      onChange={(event) => setEvidenceTypes((current) => ({ ...current, [reviewKey(lawyer)]: event.target.value as EvidenceType | "" }))}
+                      onChange={(event) => { setConfirmedMatches(current => ({ ...current, [reviewKey(lawyer)]: false })); setEvidenceTypes((current) => ({ ...current, [reviewKey(lawyer)]: event.target.value as EvidenceType | "" })); }}
                       className="h-10 w-full rounded-md border border-border bg-input px-3 text-sm text-foreground"
                     >
                       <option value="">Choose a review source</option>
@@ -221,7 +227,17 @@ export default function VerificationAdminPage() {
                       <Button variant="destructive" onClick={() => void review(lawyer, "revoked")} disabled={busyId !== null}>Revoke enrollment approval</Button>
                     </div>
                   ) : <div className="flex flex-wrap gap-2">
-                    <Button onClick={() => void review(lawyer, "verified")} disabled={busyId !== null} className="gap-2"><ClipboardCheck className="h-4 w-4" /> Approve</Button>
+                    <label className="flex w-full items-start gap-2 text-sm text-muted-foreground">
+                      <input
+                        type="checkbox"
+                        className="mt-0.5 accent-primary"
+                        checked={confirmedMatches[reviewKey(lawyer)] === true}
+                        disabled={busyId !== null || !evidenceTypes[reviewKey(lawyer)] || evidenceTypes[reviewKey(lawyer)] === "no_public_source"}
+                        onChange={(event) => setConfirmedMatches(current => ({ ...current, [reviewKey(lawyer)]: event.target.checked }))}
+                      />
+                      I confirmed that the applicant’s name, enrollment ID, and current status match the State Bar Council record.
+                    </label>
+                    <Button onClick={() => void review(lawyer, "verified")} disabled={busyId !== null || !confirmedMatches[reviewKey(lawyer)] || evidenceTypes[reviewKey(lawyer)] === "no_public_source"} className="gap-2"><ClipboardCheck className="h-4 w-4" /> Approve</Button>
                     <Button variant="outline" onClick={() => void review(lawyer, "needs_changes")} disabled={busyId !== null}>Request changes</Button>
                     <Button variant="destructive" onClick={() => void review(lawyer, "rejected")} disabled={busyId !== null}>Reject</Button>
                   </div>}
