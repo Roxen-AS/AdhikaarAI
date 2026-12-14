@@ -129,6 +129,17 @@ export default function AuthPage() {
           setNotice(data.error ?? "Review the current Terms and Privacy Notice to continue.");
           return;
         }
+        if (tab === "signup" && (data.accountAlreadyExists || data.emailVerificationRequired)) {
+          setInvitationCode("");
+          setName("");
+        }
+        if (data.accountAlreadyExists && tab === "signup") {
+          setVerificationEmail(email.trim());
+          setNotice("An account already exists for this email. Sign in or request a new verification email.");
+          setPassword("");
+          setTab("login");
+          return;
+        }
         if (data.emailVerificationRequired) {
           setVerificationEmail(email.trim());
           setNotice(data.error ?? "Verify your email address before signing in.");
@@ -141,6 +152,7 @@ export default function AuthPage() {
       }
 
       if (data.emailVerificationRequired) {
+        setInvitationCode("");
         setVerificationEmail(email.trim());
         setNotice("We sent a verification link to your email. Open it to finish creating your account, then sign in.");
         setPassword("");

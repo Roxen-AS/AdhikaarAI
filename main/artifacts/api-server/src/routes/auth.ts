@@ -154,6 +154,11 @@ function pilotInvitations(): Map<string, string> {
   return invitations;
 }
 
+const signupAccountConflict = {
+  accountAlreadyExists: true,
+  error: "An account with this email already exists. Sign in or request a new verification email.",
+};
+
 function getSignupPauseReason(): string | null {
   if (process.env.NODE_ENV !== "production") return null;
   if (!LEGAL_DOCUMENTS_PUBLISHED || process.env.LEGAL_DOCUMENTS_FINALIZED !== "true") {
@@ -247,7 +252,7 @@ router.post("/auth/signup", async (req, res): Promise<void> => {
 
     const existing = await db.select({ id: users.id }).from(users).where(eq(users.email, email));
     if (existing.length > 0) {
-      res.status(409).json({ error: "An account with this email already exists" });
+      res.status(409).json(signupAccountConflict);
       return;
     }
 
@@ -309,7 +314,7 @@ router.post("/auth/signup", async (req, res): Promise<void> => {
     res.status(201).json({ id: user.id, email: user.email, name: user.name, role: user.role, isPlatformAdmin: user.isPlatformAdmin });
   } catch (err) {
     if (isUniqueViolation(err)) {
-      res.status(409).json({ error: "An account with this email already exists" });
+      res.status(409).json(signupAccountConflict);
       return;
     }
     req.log.error({ err }, "Signup error");
