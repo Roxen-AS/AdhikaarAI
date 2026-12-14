@@ -1,7 +1,7 @@
 import { Router, type IRouter } from "express";
 import { and, count, eq } from "drizzle-orm";
 import { db, lawyerProfiles, lawyerCases, users } from "@workspace/db";
-import { InvalidProfileImageError, ObjectNotFoundError, ObjectStorageService } from "../lib/objectStorage";
+import { InvalidProfileImageError, ObjectNotFoundError, ObjectStorageService, StorageConfigurationError } from "../lib/objectStorage";
 import { enforceRateLimits } from "./rate-limit";
 
 const router: IRouter = Router();
@@ -103,10 +103,7 @@ router.put("/lawyer/profile", async (req, res): Promise<void> => {
     { scope: "lawyer:profile:update:ip", identifier: "", maxAttempts: 100, windowSeconds: 3600 },
   ])) return;
 
-  let safeProfilePicUrl = profilePicUrl;
-  let newlyCreatedProfilePicUrl: string | null = null;
-
-  if (profilePicUrl !== undefined && profilePicUrl !== null) {
+  if (profilePicUrl != null) {
     if (typeof profilePicUrl !== "string") {
       res.status(400).json({ error: "Profile photo must be uploaded through the secure profile-photo flow." });
       return;
@@ -115,74 +112,80 @@ router.put("/lawyer/profile", async (req, res): Promise<void> => {
       { scope: "lawyer:profile-image:process:user", identifier: String(req.session.userId), maxAttempts: 10, windowSeconds: 3600 },
       { scope: "lawyer:profile-image:process:ip", identifier: "", maxAttempts: 40, windowSeconds: 3600 },
     ])) return;
-    try {
-      const userId = req.session.userId!;
-      safeProfilePicUrl = await db.transaction(async (tx) => {
-        const [account] = await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for("update");
-        if (!account) throw new ObjectNotFoundError();
-        return objectStorageService.sanitizeAndStoreLawyerProfileImage(userId, profilePicUrl);
-      });
-      newlyCreatedProfilePicUrl = safeProfilePicUrl;
-    } catch (err) {
-      if (err instanceof ObjectNotFoundError) {
-        res.status(400).json({ error: "The uploaded profile photo could not be found. Please upload it again." });
-        return;
-      }
-      if (err instanceof InvalidProfileImageError) {
-        res.status(400).json({ error: `${err.message} Use a JPEG, PNG, or WebP image no larger than 5 MB.` });
-        return;
-      }
-      req.log.error({ err }, "Lawyer profile image validation failed");
-      res.status(500).json({ error: "Could not safely process the uploaded profile photo." });
-      return;
-    }
   }
 
+  const userId = req.session.userId!;
+  let newPhoto: string | undefined;
   try {
-    const [existing] = await db.select({ id: lawyerProfiles.id, profilePicUrl: lawyerProfiles.profilePicUrl }).from(lawyerProfiles).where(eq(lawyerProfiles.userId, req.session.userId!));
+    const result = await db.transaction(async (tx) => {
+      // Serialize replacements with each other and with account deletion.
+      const [account] = await tx.select({ role: users.role }).from(users).where(eq(users.id, userId)).for("update");
+      if (account?.role !== "lawyer") return null;
 
-    if (!existing) {
-      const [profile] = await db.insert(lawyerProfiles).values({
-        userId: req.session.userId!,
-        yearsPractice: cleanYearsPractice ?? 0,
-        profilePicUrl: safeProfilePicUrl, consultationFee: cleanConsultationFee ?? 5000,
-        bio: normalizedBio, city: normalizedCity, state: normalizedState,
-        practiceAreas: normalizedAreas ?? [],
-      }).returning();
-      res.json(profile);
+      const [existing] = await tx.select()
+        .from(lawyerProfiles).where(eq(lawyerProfiles.userId, userId));
+      if (typeof profilePicUrl === "string") {
+        newPhoto = await objectStorageService.sanitizeAndStoreLawyerProfileImage(userId, profilePicUrl);
+      }
+      const safeProfilePicUrl = newPhoto ?? (profilePicUrl === null ? null : undefined);
+      const fields = {
+        yearsPractice: cleanYearsPractice,
+        profilePicUrl: safeProfilePicUrl,
+        consultationFee: cleanConsultationFee,
+        bio: normalizedBio,
+        city: normalizedCity,
+        state: normalizedState,
+        practiceAreas: normalizedAreas,
+      };
+      let profile = existing;
+      if (!existing) {
+        [profile] = await tx.insert(lawyerProfiles).values({ userId, ...fields }).returning();
+      } else if (Object.values(fields).some(value => value !== undefined)) {
+        [profile] = await tx.update(lawyerProfiles).set(fields).where(eq(lawyerProfiles.userId, userId)).returning();
+      }
+
+      return { profile, previousPhoto: existing?.profilePicUrl, safeProfilePicUrl };
+    });
+
+    if (!result) {
+      res.status(401).json({ error: "Lawyer account is unavailable" });
       return;
     }
 
-    const [updated] = await db
-      .update(lawyerProfiles)
-      .set({
-        ...(cleanYearsPractice !== undefined && { yearsPractice: cleanYearsPractice }),
-        ...(profilePicUrl !== undefined && { profilePicUrl: safeProfilePicUrl }),
-        ...(cleanConsultationFee !== undefined && { consultationFee: cleanConsultationFee }),
-        ...(bio !== undefined && { bio: normalizedBio }),
-        ...(city !== undefined && { city: normalizedCity }),
-        ...(state !== undefined && { state: normalizedState }),
-        ...(normalizedAreas !== undefined && { practiceAreas: normalizedAreas }),
-      })
-      .where(eq(lawyerProfiles.userId, req.session.userId!))
-      .returning();
-
-    if (profilePicUrl !== undefined && existing.profilePicUrl !== safeProfilePicUrl) {
+    newPhoto = undefined;
+    if (profilePicUrl !== undefined && result.previousPhoto !== result.safeProfilePicUrl) {
       try {
-        await objectStorageService.deleteLawyerProfileImage(req.session.userId!, existing.profilePicUrl);
+        await objectStorageService.deleteLawyerProfileImage(userId, result.previousPhoto);
       } catch (cleanupError) {
-        req.log.warn({ err: cleanupError }, "Could not remove replaced lawyer profile image");
+        if (!(cleanupError instanceof ObjectNotFoundError)) {
+          req.log.warn({ err: cleanupError }, "Could not remove replaced lawyer profile image");
+        }
       }
     }
 
-    res.json(updated);
+    res.json(result.profile);
   } catch (err) {
-    if (newlyCreatedProfilePicUrl) {
+    if (newPhoto) {
       try {
-        await objectStorageService.deleteLawyerProfileImage(req.session.userId!, newlyCreatedProfilePicUrl);
+        await objectStorageService.deleteLawyerProfileImage(userId, newPhoto);
       } catch (cleanupError) {
-        req.log.warn({ err: cleanupError }, "Could not remove unreferenced processed lawyer profile image");
+        if (!(cleanupError instanceof ObjectNotFoundError)) {
+          req.log.warn({ err: cleanupError }, "Could not remove unreferenced processed lawyer profile image");
+        }
       }
+    }
+    if (err instanceof ObjectNotFoundError) {
+      res.status(400).json({ error: "The uploaded profile photo could not be found. Please upload it again." });
+      return;
+    }
+    if (err instanceof InvalidProfileImageError) {
+      res.status(400).json({ error: `${err.message} Use a JPEG, PNG, or WebP image no larger than 5 MB.` });
+      return;
+    }
+    if (err instanceof StorageConfigurationError) {
+      req.log.error({ err }, "Profile photo storage is unavailable");
+      res.status(503).json({ error: "Profile photo updates are temporarily unavailable." });
+      return;
     }
     req.log.error({ err });
     res.status(500).json({ error: "Internal server error" });
