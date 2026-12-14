@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "wouter";
 import { Loader2, RefreshCw, Send, ShieldCheck } from "lucide-react";
+import { hasSupportContact } from "@/lib/legal-contact";
 import { useAuth } from "@/contexts/AuthContext";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -145,10 +146,10 @@ export default function SupportRequestPortal() {
         <div className="rounded-lg border border-border bg-background p-4 text-sm text-muted-foreground">
           <p>Sign in with a verified email to submit and track an in-app request.</p>
           <Button asChild size="sm" className="mt-3"><Link href="/auth">Sign in</Link></Button>
-          <p className="mt-3">If you do not have an account, use the grievance officer contact listed on this page.</p>
+          {hasSupportContact && <p className="mt-3">You can also use the contact details on this page.</p>}
         </div>
       ) : user.emailVerified !== true ? (
-        <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-100">Verify your account email before submitting an in-app request. The published contact details remain available above.</p>
+        <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-100">Verify your account email before submitting an in-app request.</p>
       ) : (
         <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
           {submissionAvailable === true ? <form onSubmit={submit} className="space-y-3 rounded-lg border border-border bg-background p-4">
@@ -174,7 +175,9 @@ export default function SupportRequestPortal() {
           </form> : (
             <p role="status" className="rounded-lg border border-border bg-background p-4 text-sm text-muted-foreground">
               {loading ? "Checking whether new requests are available…" : submissionAvailable === false
-                ? "In-app support is temporarily closed. Use the published contact details above."
+                ? hasSupportContact
+                  ? "In-app support is temporarily closed. Use the contact details on this page."
+                  : "In-app support is temporarily closed."
                 : "Could not check whether new requests are available. Refresh your requests to try again."}
             </p>
           )}

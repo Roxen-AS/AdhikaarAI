@@ -1,6 +1,6 @@
 import { Link } from "wouter";
 import { ArrowLeft, Mail, Scale, ShieldCheck } from "lucide-react";
-import { legalContact } from "@/lib/legal-contact";
+import { contactEmailLink, hasSupportContact, legalContact } from "@/lib/legal-contact";
 import { LEGAL_DOCUMENTS_PUBLISHED } from "@workspace/api-zod";
 import SupportRequestPortal from "@/pages/support-request-portal";
 
@@ -76,14 +76,20 @@ export function TermsPage() {
   );
 }
 
+function SupportEmail({ address }: { address: string }) {
+  const href = contactEmailLink(address);
+  return href ? <a href={href} className="text-primary underline">{address}</a> : <span>To be published</span>;
+}
+
 export function SupportPage() {
   return (
     <LegalLayout title="Support & Contact" icon={<Mail className="h-5 w-5" />}>
-      <p className="text-sm leading-6 text-muted-foreground">For account, accessibility, subscription, payment, lawyer-profile or safety concerns, contact the team using the details below. These are dummy details and must be replaced with monitored addresses and appointed contacts before launch.</p>
-      <Section title="Customer support"><p>Email: {legalContact.supportEmail}</p><p>Telephone: {legalContact.supportPhone}</p><p>Operator: {legalContact.operatorName}</p><p>Registered address: {legalContact.registeredAddress}</p></Section>
+      <p className="text-sm leading-6 text-muted-foreground">For account, accessibility, subscription, payment, lawyer-profile or safety concerns, use the support options below.</p>
+      {!hasSupportContact && <p role="status" className="rounded-lg border border-border p-3 text-sm text-muted-foreground">Support email and grievance contact will be published before onboarding opens.</p>}
+      <Section title="Customer support"><p>Email: <SupportEmail address={legalContact.supportEmail} /></p><p>Telephone: {legalContact.supportPhone}</p><p>Operator: {legalContact.operatorName}</p><p>Registered address: {legalContact.registeredAddress}</p></Section>
       <SupportRequestPortal />
-      <Section title="Privacy requests"><p>For access, correction, erasure, consent withdrawal, data complaints or other privacy requests, write to {legalContact.privacyEmail}. Include the account email or phone and a short description. Please do not email Aadhaar copies, passwords, OTPs or full payment details.</p></Section>
-      <Section title="Grievance officer"><p>Name: {legalContact.grievanceOfficerName}</p><p>Email: {legalContact.grievanceEmail}</p><p>Telephone: {legalContact.grievancePhone}</p><p>Address for notices: {legalContact.registeredAddress}</p><p>If the Consumer Protection (E-Commerce) Rules apply, the current rule requires acknowledgement of a consumer complaint within 48 hours and redress within one month. A 2026 amendment scheduled for 1 January 2027 adds further e-commerce disclosures and obligations, including publicly explaining ranking parameters and distinctly identifying sponsored listings. <a className="text-primary underline" href="https://consumeraffairs.gov.in/public/upload/files/E%20Commerce%20Amendment%20Rules%202026_1789128659.pdf" target="_blank" rel="noreferrer noopener">Official 2026 amendment</a>.</p><p>If Adhikaar.AI is an intermediary under the IT Rules, the amended general grievance timeline is acknowledgement within 24 hours and resolution within seven days. Certain content-removal complaints have a 36-hour limit; complaints covered by Rule 3(2)(b), including specified intimate imagery or impersonation complaints, have a two-hour limit. The rules also require intermediaries to inform users at least once every three months. <a className="text-primary underline" href="https://egazette.gov.in/WriteReadData/2026/269993.pdf" target="_blank" rel="noreferrer noopener">Official 2026 IT Rules amendment</a>. Applicability depends on the live service and complaint type. The operator must confirm its legal classification, appoint and publish the correct contact, and be able to meet applicable timelines before launch.</p></Section>
+      <Section title="Privacy requests"><p>For access, correction, erasure, consent withdrawal, data complaints or other privacy requests, use the privacy email listed here. Include your account email and a short description. Please do not email Aadhaar copies, passwords, OTPs or full payment details.</p><p>Email: <SupportEmail address={legalContact.privacyEmail} /></p></Section>
+      <Section title="Grievance officer"><p>Name: {legalContact.grievanceOfficerName}</p><p>Email: <SupportEmail address={legalContact.grievanceEmail} /></p><p>Telephone: {legalContact.grievancePhone}</p><p>Address for notices: {legalContact.registeredAddress}</p><p>If the Consumer Protection (E-Commerce) Rules apply, the current rule requires acknowledgement of a consumer complaint within 48 hours and redress within one month. A 2026 amendment scheduled for 1 January 2027 adds further e-commerce disclosures and obligations, including publicly explaining ranking parameters and distinctly identifying sponsored listings. <a className="text-primary underline" href="https://consumeraffairs.gov.in/public/upload/files/E%20Commerce%20Amendment%20Rules%202026_1789128659.pdf" target="_blank" rel="noreferrer noopener">Official 2026 amendment</a>.</p><p>If Adhikaar.AI is an intermediary under the IT Rules, the amended general grievance timeline is acknowledgement within 24 hours and resolution within seven days. Certain content-removal complaints have a 36-hour limit; complaints covered by Rule 3(2)(b), including specified intimate imagery or impersonation complaints, have a two-hour limit. The rules also require intermediaries to inform users at least once every three months. <a className="text-primary underline" href="https://egazette.gov.in/WriteReadData/2026/269993.pdf" target="_blank" rel="noreferrer noopener">Official 2026 IT Rules amendment</a>. Applicability depends on the live service and complaint type. The operator must confirm its legal classification, appoint and publish the correct contact, and be able to meet applicable timelines before launch.</p></Section>
       <Section title="What to include"><p>Tell us which feature you used, the date/time, a short description and any relevant ticket or transaction reference. Share only the minimum information needed. Do not include passwords, OTPs, full Aadhaar numbers or full bank/card details.</p></Section>
     </LegalLayout>
   );
