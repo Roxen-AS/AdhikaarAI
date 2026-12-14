@@ -204,10 +204,19 @@ async function verifyPilot() {
       }
       const plans = await authenticatedRequest("/api/plans/me", { headers: { Cookie: cookie } });
       assert.equal(plans.status, 200, "Account can load plan details");
+      assert.match(plans.headers.get("cache-control") ?? "", /\bno-store\b/i, "Plan responses must not be stored");
       const plan = await plans.json();
       assert.equal(plan.role, testRole, "Plan belongs to the expected account role");
       assert.equal(plan.currentPlan, "free", "Test account is on Free");
       assert.equal(plan.upgradeAvailable, false, "Paid upgrades are disabled");
+      const expectedFreeLimit = testRole === "citizen" ? 10 : 20;
+      assert.equal(plan.monthlyAiRequests.limit, expectedFreeLimit, "Free AI limit matches the account role");
+      assert.equal(plan.lawyersPerSearch, testRole === "citizen" ? 3 : null, "Free directory access matches the account role");
+      assert.deepEqual(plan.plans.map(({ tier }) => tier).sort(), ["free", "max", "pro"]);
+      for (const tier of plan.plans) {
+        assert.deepEqual(Object.keys(tier).sort(), ["lawyersPerSearch", "monthlyAiRequests", "tier"],
+          "Pilot plans only advertise entitlements while prices are unset");
+      }
       const verification = await authenticatedRequest("/api/verification/status", { headers: { Cookie: cookie } });
       assert.equal(verification.status, 200, "Account can load verification status");
       const verificationState = await verification.json();
@@ -251,6 +260,11 @@ async function verifyPilot() {
         await response.body?.cancel();
       }
       assert.deepEqual(await readWallet(), { balance: 0, transactions: [] }, "Disabled payment requests must leave the wallet empty");
+      const currentPlan = await authenticatedRequest("/api/plans/me", { headers: { Cookie: cookie } });
+      assert.equal(currentPlan.status, 200);
+      const afterPayment = await currentPlan.json();
+      assert.equal(afterPayment.currentPlan, "free", "Disabled wallet actions must preserve the Free plan");
+      assert.equal(afterPayment.upgradeAvailable, false, "Disabled wallet actions must preserve the upgrade restriction");
     } finally {
       const logout = await authenticatedRequest("/api/auth/logout", {
         method: "POST",
