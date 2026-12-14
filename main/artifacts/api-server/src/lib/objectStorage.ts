@@ -50,10 +50,14 @@ type StoredObject = {
 
 let s3Client: S3Client | null = null;
 
+export class StorageConfigurationError extends Error {
+  override name = "StorageConfigurationError";
+}
+
 function getStorageProvider(): StorageProvider {
   const configured = process.env["OBJECT_STORAGE_PROVIDER"] ?? "replit";
   if (configured === "replit" || configured === "s3") return configured;
-  throw new Error("OBJECT_STORAGE_PROVIDER must be either 'replit' or 's3'.");
+  throw new StorageConfigurationError("OBJECT_STORAGE_PROVIDER must be either 'replit' or 's3'.");
 }
 function getS3Client(): S3Client {
   if (s3Client) return s3Client;
@@ -61,11 +65,14 @@ function getS3Client(): S3Client {
   const accessKeyId = process.env["S3_ACCESS_KEY_ID"];
   const secretAccessKey = process.env["S3_SECRET_ACCESS_KEY"];
   if (!endpoint || !accessKeyId || !secretAccessKey) {
-    throw new Error("S3_ENDPOINT, S3_ACCESS_KEY_ID, and S3_SECRET_ACCESS_KEY are required when OBJECT_STORAGE_PROVIDER=s3.");
+    throw new StorageConfigurationError("S3_ENDPOINT, S3_ACCESS_KEY_ID, and S3_SECRET_ACCESS_KEY are required when OBJECT_STORAGE_PROVIDER=s3.");
   }
-  const endpointUrl = new URL(endpoint);
+  const endpointUrl = URL.parse(endpoint);
+  if (!endpointUrl || !["http:", "https:"].includes(endpointUrl.protocol) || endpointUrl.username || endpointUrl.password) {
+    throw new StorageConfigurationError("S3_ENDPOINT must be a valid HTTP or HTTPS endpoint.");
+  }
   if (endpointUrl.protocol !== "https:" && process.env["NODE_ENV"] === "production") {
-    throw new Error("S3_ENDPOINT must use HTTPS in production.");
+    throw new StorageConfigurationError("S3_ENDPOINT must use HTTPS in production.");
   }
   s3Client = new S3Client({
     endpoint: endpointUrl.toString().replace(/\/$/, ""),
@@ -110,7 +117,7 @@ export class ObjectStorageService {
 
   getPrivateObjectDir(): string {
     const dir = process.env.PRIVATE_OBJECT_DIR || "";
-    if (!dir) throw new Error("PRIVATE_OBJECT_DIR must be set to a /bucket/path prefix.");
+    if (!dir) throw new StorageConfigurationError("PRIVATE_OBJECT_DIR must be set to a /bucket/path prefix.");
     return dir;
   }
 

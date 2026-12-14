@@ -2,7 +2,7 @@ import { Router, raw, type IRouter, type Request, type Response } from "express"
 import { and, eq } from "drizzle-orm";
 import { Readable } from "stream";
 import { db, lawyerProfiles, users } from "@workspace/db";
-import { ObjectStorageService, ObjectNotFoundError } from "../lib/objectStorage";
+import { ObjectStorageService, ObjectNotFoundError, StorageConfigurationError } from "../lib/objectStorage";
 import { enforceRateLimits } from "./rate-limit";
 import { isLawyerDirectoryEnabled } from "../lib/lawyer-directory-gate";
 
@@ -44,6 +44,11 @@ router.post("/storage/uploads/profile-image", async (req, res, next) => {
     if (!objectPath) { res.status(401).json({ error: "Lawyer account is unavailable" }); return; }
     res.status(201).json({ objectPath });
   } catch (error) {
+    if (error instanceof StorageConfigurationError) {
+      req.log.error({ err: error }, "Profile upload storage is unavailable");
+      res.status(503).json({ error: "Profile photo uploads are temporarily unavailable. You can still edit your other profile details." });
+      return;
+    }
     req.log.error({ err: error }, "Error storing profile upload");
     res.status(500).json({ error: "Failed to upload profile photo" });
   }
