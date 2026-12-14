@@ -1,4 +1,4 @@
-import { Router, type IRouter } from "express";
+import { Router, type IRouter, type Request } from "express";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import bcrypt from "bcryptjs";
 import { and, eq, gt, isNull, lt, ne, sql } from "drizzle-orm";
@@ -30,10 +30,24 @@ export const legalAcceptanceReminder = {
   error: "Sign in again to review the current Terms of Service and Privacy Notice.",
 };
 
-function regenerateSession(req: any): Promise<void> {
-  return new Promise((resolve, reject) => {
-    req.session.regenerate((err: Error | null) => err ? reject(err) : resolve());
+async function startAccountSession(req: Request, account: { id: number; name: string; role: string }): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    req.session.regenerate(error => error ? reject(error) : resolve());
   });
+  req.session.userId = account.id;
+  req.session.legalAcceptanceVersion = currentLegalAcceptanceVersion;
+  req.session.userRole = account.role;
+  req.session.userName = account.name;
+
+  // Wait for PostgreSQL before sending a success response with the new cookie.
+  try {
+    await new Promise<void>((resolve, reject) => {
+      req.session.save(error => error ? reject(error) : resolve());
+    });
+  } catch (error) {
+    await new Promise<void>(resolve => req.session.destroy(() => resolve()));
+    throw error;
+  }
 }
 
 function normalizeEmail(value: unknown): string | null {
@@ -285,16 +299,12 @@ router.post("/auth/signup", async (req, res): Promise<void> => {
     }
 
     try {
-      await regenerateSession(req);
+      await startAccountSession(req, user);
     } catch (err) {
       req.log.error({ err, userId: user.id }, "Signup completed but session creation failed");
       res.status(503).json({ error: "Your account was created, but sign-in could not finish. Please sign in with your new credentials." });
       return;
     }
-    req.session.userId = user.id;
-    req.session.legalAcceptanceVersion = currentLegalAcceptanceVersion;
-    req.session.userRole = user.role;
-    req.session.userName = user.name;
 
     res.status(201).json({ id: user.id, email: user.email, name: user.name, role: user.role, isPlatformAdmin: user.isPlatformAdmin });
   } catch (err) {
@@ -489,11 +499,7 @@ router.post("/auth/login", async (req, res): Promise<void> => {
       return;
     }
 
-    await regenerateSession(req);
-    req.session.userId = user.id;
-    req.session.legalAcceptanceVersion = currentLegalAcceptanceVersion;
-    req.session.userRole = user.role;
-    req.session.userName = user.name;
+    await startAccountSession(req, user);
 
     res.json({ id: user.id, email: user.email, name: user.name, role: user.role, isPlatformAdmin: user.isPlatformAdmin, emailVerified: user.emailVerified });
   } catch (err) {

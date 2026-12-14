@@ -12,6 +12,11 @@ if (expectedCommit !== undefined && !/^[a-f0-9]{40}$/.test(expectedCommit)) {
   throw new Error("Provide the full 40-character Git commit SHA as the optional second argument.");
 }
 
+const checkEmailConfiguration = process.env.PILOT_SMOKE_CHECK_EMAIL_CONFIGURATION === "true";
+if (checkEmailConfiguration && localCi) {
+  throw new Error("The email configuration probe requires an HTTPS staging origin.");
+}
+
 const testEmail = process.env.PILOT_SMOKE_EMAIL;
 const testPassword = process.env.PILOT_SMOKE_PASSWORD;
 const testRole = process.env.PILOT_SMOKE_ROLE ?? "citizen";
@@ -136,6 +141,21 @@ async function verifyPilot() {
     assert.match(preflight.headers.get("access-control-allow-headers") ?? "", /\bcontent-type\b/i);
   }
   console.log("Android and iOS login preflights allow credentials.");
+
+  if (checkEmailConfiguration) {
+    for (const path of ["/api/auth/email/resend-verification", "/api/auth/password-reset/request"]) {
+      const response = await request(path, {
+        method: "POST",
+        headers: { Origin: origin.origin, "Content-Type": "application/json" },
+        // A missing email exercises the configuration gate without sending mail.
+        body: "{}",
+      });
+      const status = response.status;
+      await response.body?.cancel();
+      assert.equal(status, 202, path + " must accept requests when transactional email is configured");
+    }
+    console.log("Transactional email configuration passed both request gates. No email was sent.");
+  }
 
 
   if (testEmail && testPassword) {

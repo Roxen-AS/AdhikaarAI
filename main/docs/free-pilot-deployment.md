@@ -38,6 +38,21 @@ Use a separate Neon database and synthetic accounts for this check. Open `/` and
 
 For the optional authenticated smoke check, set `PILOT_SMOKE_EMAIL` and `PILOT_SMOKE_PASSWORD` in the local process environment for a disposable, email-verified Free account without staff privileges that has accepted the current documents. The default is an unverified citizen. Use a disposable account with no wallet balance, transaction history, or support requests. Set `PILOT_SMOKE_ROLE=lawyer` and use a lawyer account that has not submitted enrollment details to check the lawyer route. Both checks confirm that the enrollment and support staff queues are restricted. Run the same verifier against HTTPS. Set `PILOT_SMOKE_CLIENT=android` or `PILOT_SMOKE_CLIENT=ios` to exercise authenticated HTTP requests with the corresponding native origin. Verify cookie persistence separately in the native app. The verifier checks cookie flags, plan access, disabled Aadhaar verification, plan upgrades, that disabled payment attempts leave the wallet empty, and that sign-out revokes the session. It makes one sign-in attempt and signs out before exiting. Check that the account starts on the Free plan, paid upgrades are unavailable, and the disabled lawyer directory, Aadhaar verification, and wallet top-ups return HTTP 503. Once staging has finalized legal details and a verified email sender, test delivery, verification, and password reset with a test mailbox before inviting pilot users.
 
+## Check transactional email before inviting users
+
+In Render, open the service's **Environment** page and set the following on the API service.
+
+| Variable | Value |
+| --- | --- |
+| `RESEND_API_KEY` | A Resend sending key for the verified domain. Store it in Render. |
+| `AUTH_EMAIL_FROM` | An address on that domain, such as `Adhikaar.AI <accounts@your-domain>`. |
+| `AUTH_PUBLIC_URL` | The exact HTTPS origin users open, with no path. |
+| `SUPPORT_INBOX_EMAIL` | A monitored mailbox that receives the notification to review a request in the staff queue. |
+
+After the deployment, set `PILOT_SMOKE_CHECK_EMAIL_CONFIGURATION=true` when running `scripts/check-pilot-deployment.mjs` against staging. This checks that verification resend and password recovery accept requests. It submits an empty payload to each endpoint, counts toward their IP rate limits, and sends no email.
+
+For delivery verification, use a disposable mailbox you control. Confirm that a verification link opens the staging site and works once, then request a password reset and confirm that it revokes an already signed-in session. Submit a synthetic support request and confirm the reporter receipt, the monitored inbox notification, and the record in the staff queue. Check inbox and spam folders. Keep signup closed until these checks and the legal publication checks pass.
+
 ## Public operator and contact details
 
 Set the public legal contact fields at build time for both web and native bundles. Use `VITE_LEGAL_OPERATOR_NAME`, `VITE_LEGAL_REGISTERED_ADDRESS`, `VITE_LEGAL_SUPPORT_EMAIL`, `VITE_LEGAL_SUPPORT_PHONE`, `VITE_LEGAL_GRIEVANCE_OFFICER`, `VITE_LEGAL_GRIEVANCE_EMAIL`, `VITE_LEGAL_GRIEVANCE_PHONE`, and `VITE_LEGAL_PRIVACY_EMAIL`. These values are visible in the built app. Rebuild after changing them and confirm the published pages display the intended details before enabling signup.
