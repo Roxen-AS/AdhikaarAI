@@ -81,11 +81,23 @@ The baseline creates the application tables from scratch. An existing Neon datab
 
 Use [legal-source-review.md](./legal-source-review.md) to ingest and review source material. The admin review screen is at `/admin/legal-sources`; it requires a deliberately applied schema and a platform administrator with reviewed lawyer enrollment to activate material.
 
-## Session index rollout
+## Session index rollback compatibility
 
-The staging release at commit `518039d` checks for exactly four migrations on startup. The last verified app revision that uses those same four migrations is `0f7c82b`. Deploy and verify that revision on staging if the app fixes need to go out separately from the index.
+Migration `0004_session_user_lookup` adds the fifth migration record and indexes existing sessions without rewriting them. Staging has applied it. Use a revision whose startup check accepts all five migrations when rolling back code. The earlier `518039d` and `0f7c82b` revisions expect four and will reject this database at startup.
 
-Migration `0004_session_user_lookup` adds an index and leaves stored sessions intact. Once the fifth migration is recorded, four-migration revisions reject the database on startup, including after a free-tier cold start. Schedule the migration and deployment together when a short interruption is acceptable. Confirm Render deployment access and a recoverable database backup before applying the index. Verify migration history with the matching checkout, then verify the deployed commit and health endpoint. If the new deployment fails, resolve it with a revision that accepts all five migrations or use the database recovery plan before redeploying a four-migration revision.
+## Operator handoff before onboarding
+
+Keep public signup closed while completing the invite-only pilot requirements. Enter provider credentials directly in the service environment.
+
+| Work | What the operator needs to supply | How to verify |
+| --- | --- | --- |
+| Invite-only signup | Counsel-approved Terms and Privacy Notice, registered operator details, and monitored support, privacy, and grievance contacts. | Publish both documents and their version identifiers, rebuild the app, and verify the rendered contact details. Exercise one invitation through email verification and password reset. |
+| Transactional email and support | A verified Resend sending domain and key, the staging HTTPS origin, and a monitored support inbox. | Run the email configuration probe above. Verify actual delivery to a controlled mailbox and a synthetic ticket in the support queue. |
+| Private photos and deletion | A private bucket and a bucket-scoped S3 endpoint and credentials. | Run the [storage check](./object-storage.md), then upload, replace, and remove a synthetic lawyer photo and verify account deletion removes the remaining uploads. |
+| Legal chat | A qualified reviewer with eligible staff access, review of the four staged drafts, and a provider whose data handling has been reviewed. | Run the [legal-source review](./legal-source-review.md) and compare live synthetic answers with the reviewed passages. |
+| Verification and lawyer discovery | An approved Aadhaar integration route and staffing for documented lawyer enrollment review. | Use [identity verification](./identity-verification.md) and the [directory release gate](./lawyer-directory-review.md) before enabling the corresponding public flows. |
+| Subscriptions | Four approved INR prices and Razorpay test-mode setup for web. Native billing requires store configuration. | Verify the [payment checklist](./payment-launch.md) through activation, cancellation, replay, and refund cases before enabling checkout. |
+| Mobile release | A physical Android device, a signed iPhone device build, and access to the store accounts. | Run the [device and submission checks](./mobile-release.md), including session persistence after a force-quit. |
 
 ## What the free pilot tier means
 
