@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import { Capacitor } from "@capacitor/core";
 import { ArrowLeft, Wallet, TrendingDown, TrendingUp, Loader2, CreditCard, ShieldAlert, ExternalLink } from "lucide-react";
@@ -22,28 +22,17 @@ export default function WalletPage() {
   const { user } = useAuth();
   const [, setLocation] = useLocation();
   const showManualPaymentPreview = import.meta.env.DEV && !Capacitor.isNativePlatform();
-  const [balance, setBalance] = useState(0);
-  const [transactions, setTransactions] = useState<WalletTransaction[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState(false);
-
-  useEffect(() => { if (!user) setLocation("/auth"); }, [user, setLocation]);
-  useEffect(() => {
-    let active = true;
-    fetch("/api/wallet", { credentials: "include" })
-      .then(async (response) => {
-        if (!response.ok) throw new Error("Wallet unavailable");
-        return response.json();
-      })
-      .then((data) => {
-        if (!active) return;
-        setBalance(data.balance);
-        setTransactions(data.transactions);
-      })
-      .catch(() => { if (active) setLoadError(true); })
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
-  }, []);
+  const wallet = useQuery<{ balance: number; transactions: WalletTransaction[] }>({
+    queryKey: ["wallet", user?.id],
+    enabled: Boolean(user),
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const response = await fetch("/api/wallet", { credentials: "include", signal });
+      if (!response.ok) throw new Error("Wallet unavailable");
+      return response.json();
+    },
+  });
+  const { balance, transactions } = wallet.data ?? { balance: 0, transactions: [] };
 
   const isCredit = (type: string) => ["recharge", "refund", "credit"].includes(type);
 
@@ -81,10 +70,15 @@ export default function WalletPage() {
             </div>
           </div>
 
-          {loading ? (
-            <div className="flex justify-center py-16"><Loader2 className="h-8 w-8 animate-spin text-primary" /></div>
-          ) : loadError ? (
-            <p className="text-center py-12 text-sm text-muted-foreground">Wallet history is temporarily unavailable.</p>
+          {wallet.isPending ? (
+            <div role="status" className="flex justify-center py-16"><Loader2 aria-hidden="true" className="h-8 w-8 animate-spin text-primary" /><span className="sr-only">Loading wallet history…</span></div>
+          ) : wallet.isError ? (
+            <div className="space-y-3 py-12 text-center">
+              <p role="status" className="text-sm text-muted-foreground">Wallet history is temporarily unavailable.</p>
+              <Button variant="outline" onClick={() => void wallet.refetch()} disabled={wallet.isFetching}>
+                {wallet.isFetching ? "Retrying…" : "Try again"}
+              </Button>
+            </div>
           ) : (
             <>
               <div className="bg-card border border-border rounded-2xl p-6">
