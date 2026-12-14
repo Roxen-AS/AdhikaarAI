@@ -1,9 +1,16 @@
 const RESEND_EMAILS_API = "https://api.resend.com/emails";
 const emailPattern = /^[^\s@<>,]+@[^\s@<>,]+\.[^\s@<>,]+$/;
 
+export function isProductionContactAddress(address: string): boolean {
+  return emailPattern.test(address)
+    && !/\.(?:example|invalid|test|localhost)$/i.test(address)
+    && !/@(?:[^@]+\.)?example\.(?:com|net|org)$/i.test(address);
+}
+
 export function supportInboxAddress(): string | undefined {
   const address = process.env.SUPPORT_INBOX_EMAIL?.trim();
   if (!address || !emailPattern.test(address)) return undefined;
+  if (process.env.NODE_ENV === "production" && !isProductionContactAddress(address)) return undefined;
   return address;
 }
 

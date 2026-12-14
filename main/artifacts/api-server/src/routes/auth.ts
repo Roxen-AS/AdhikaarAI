@@ -4,7 +4,7 @@ import bcrypt from "bcryptjs";
 import { and, eq, gt, isNull, lt, ne, sql } from "drizzle-orm";
 import { db, users, wallets, lawyerProfiles, walletTransactions, conversations, sessions, authActionTokens, pilotInviteRedemptions, userLegalAcceptances } from "@workspace/db";
 import { LEGAL_DOCUMENTS_PUBLISHED, LEGAL_DOCUMENT_VERSIONS } from "@workspace/api-zod";
-import { authActionUrl, isAuthEmailConfigured, sendAuthEmail, supportInboxAddress } from "../lib/auth-email";
+import { authActionUrl, isAuthEmailConfigured, isProductionContactAddress, sendAuthEmail, supportInboxAddress } from "../lib/auth-email";
 import { ObjectStorageService } from "../lib/objectStorage";
 import { enforceRateLimits } from "./rate-limit";
 
@@ -155,8 +155,7 @@ function getSignupPauseReason(): string | null {
     const value = process.env[field]?.trim();
     if (!value || /^\[.*\]$/.test(value)) return true;
     if (!field.endsWith("_EMAIL")) return false;
-    return !normalizeEmail(value) || /\.(?:example|invalid|test|localhost)$/i.test(value)
-      || /@(?:[^@]+\.)?example\.(?:com|net|org)$/i.test(value);
+    return !normalizeEmail(value) || !isProductionContactAddress(value);
   })) {
     return "Account creation is paused until the operator has configured the public contact details.";
   }
