@@ -56,7 +56,7 @@ function ProtectedRoute({ component: Component }: { component: ComponentType }) 
   }, [loading, sessionUnavailable, user, setLocation]);
 
   if (loading) {
-    return <div className="min-h-screen flex items-center justify-center">Loading...</div>;
+    return <div className="min-h-screen flex items-center justify-center p-4 text-center" role="status">Checking your session. The service may take a moment to start.</div>;
   }
 
   if (sessionUnavailable) return <SessionUnavailable retry={retrySession} />;
@@ -80,7 +80,7 @@ function AuthRoute() {
   }, [accountRequested, loading, sessionUnavailable, user, setLocation]);
 
   if (loading) {
-    return <div className="min-h-screen flex items-center justify-center">Loading...</div>;
+    return <div className="min-h-screen flex items-center justify-center p-4 text-center" role="status">Checking your session. The service may take a moment to start.</div>;
   }
 
   if (sessionUnavailable) return <SessionUnavailable retry={retrySession} />;

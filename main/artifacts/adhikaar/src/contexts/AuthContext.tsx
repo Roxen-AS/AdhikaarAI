@@ -57,7 +57,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       sessionCheck.current?.abort();
       const controller = new AbortController();
       sessionCheck.current = controller;
-      const timeout = window.setTimeout(() => controller.abort(), 10_000);
+      // A blocking check can be the first request to a sleeping pilot API.
+      const timeout = window.setTimeout(() => controller.abort(), blocking ? 120_000 : 10_000);
       if (blocking) setLoading(true);
       try {
         const response = await fetch("/api/auth/me", {
