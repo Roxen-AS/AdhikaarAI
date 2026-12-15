@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import { ArrowLeft, Crown, Loader2, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -11,33 +11,29 @@ interface PlanData {
   monthlyAiRequests: { used: number; limit: number; remaining: number; resetsAt: string };
   lawyersPerSearch: number | null;
   plans: Array<{ tier: PlanTier; monthlyAiRequests: number; lawyersPerSearch: number }>;
+  lawyerDirectoryAvailable?: boolean;
   upgradeAvailable: boolean;
   upgradeMessage: string;
 }
 
-const lawyerDirectoryEntitlement = "Directory placement is not sold; plan tier does not affect profile order";
+const lawyerDirectoryEntitlement = "Directory ranking uses the same criteria for every lawyer plan.";
 
 export default function PlansPage() {
   const { user } = useAuth();
   const [, setLocation] = useLocation();
-  const [data, setData] = useState<PlanData | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [failed, setFailed] = useState(false);
+  const plans = useQuery<PlanData>({
+    queryKey: ["plans", user?.id],
+    enabled: Boolean(user),
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const response = await fetch("/api/plans/me", { credentials: "include", signal });
+      if (!response.ok) throw new Error("Plan information is unavailable");
+      return response.json();
+    },
+  });
+  const data = plans.data;
 
-  useEffect(() => {
-    let active = true;
-    fetch("/api/plans/me", { credentials: "include" })
-      .then(async (response) => {
-        if (!response.ok) throw new Error("Plan information is unavailable");
-        return response.json() as Promise<PlanData>;
-      })
-      .then((result) => { if (active) setData(result); })
-      .catch(() => { if (active) setFailed(true); })
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
-  }, []);
-
-  const isLawyer = data?.role === "lawyer";
+  const isLawyer = (data?.role ?? user?.role) === "lawyer";
   const usagePercent = data
     ? Math.min(100, Math.round((data.monthlyAiRequests.used / data.monthlyAiRequests.limit) * 100))
     : 0;
@@ -56,13 +52,17 @@ export default function PlansPage() {
         <div className="max-w-5xl mx-auto p-4 sm:p-8 space-y-8">
           <section className="text-center space-y-2">
             <h1 className="text-2xl sm:text-3xl font-bold">Plans for {isLawyer ? "legal professionals" : "citizens"}</h1>
-            <p className="text-sm text-muted-foreground">Clear limits, enrollment-reviewed profiles, and relevant matches across every tier.</p>
           </section>
 
-          {loading ? (
-            <div className="flex justify-center py-14"><Loader2 className="h-7 w-7 animate-spin text-primary" /></div>
-          ) : failed || !data ? (
-            <div role="alert" className="rounded-xl border border-border bg-card p-5 text-center text-sm text-muted-foreground">Plan information is temporarily unavailable.</div>
+          {plans.isPending ? (
+            <div role="status" className="flex justify-center py-14"><Loader2 aria-hidden="true" className="h-7 w-7 animate-spin text-primary" /><span className="sr-only">Loading plans and usage…</span></div>
+          ) : plans.isError || !data ? (
+            <div className="space-y-3 rounded-xl border border-border bg-card p-5 text-center text-sm text-muted-foreground">
+              <p role="status">Plan information is temporarily unavailable.</p>
+              <Button variant="outline" onClick={() => void plans.refetch()} disabled={plans.isFetching}>
+                {plans.isFetching ? "Retrying…" : "Try again"}
+              </Button>
+            </div>
           ) : (
             <>
               <section className="rounded-2xl border border-border bg-card p-5 sm:p-6 space-y-4">
@@ -79,6 +79,11 @@ export default function PlansPage() {
                 <p className="text-xs text-muted-foreground">{data.monthlyAiRequests.used} of {data.monthlyAiRequests.limit} monthly AI requests used · Resets {new Date(data.monthlyAiRequests.resetsAt).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" })}</p>
               </section>
 
+              {data.lawyerDirectoryAvailable === false && (
+                <p className="rounded-xl border border-border bg-card p-4 text-center text-sm text-muted-foreground">
+                  Lawyer discovery is currently unavailable. {isLawyer ? "The ranking policy applies when the directory opens." : "The search limits below apply when the directory opens."}
+                </p>
+              )}
               <section className="grid gap-4 md:grid-cols-3">
                 {data.plans.map((plan) => {
                   const current = plan.tier === data.currentPlan;
@@ -106,7 +111,7 @@ export default function PlansPage() {
                   );
                 })}
               </section>
-              <p className="rounded-xl border border-border/60 bg-card/40 p-4 text-center text-xs leading-5 text-muted-foreground">These are initial launch limits and can be adjusted before purchase. {data.upgradeMessage} Prices and billing terms will be shown before purchase. Lawyer directory placement is not sold. Search filters and years in practice determine the order; citizen plan tier only changes the maximum number of profiles shown.</p>
+              <p className="rounded-xl border border-border/60 bg-card/40 p-4 text-center text-xs leading-5 text-muted-foreground">{data.upgradeMessage} Prices and billing terms will be shown before purchase. Search filters and years in practice determine the order.</p>
             </>
           )}
         </div>

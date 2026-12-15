@@ -2,6 +2,7 @@ import { Router, type IRouter } from "express";
 import { and, eq } from "drizzle-orm";
 import { db, monthlyUsage, users } from "@workspace/db";
 import { activePlan, planEntitlements, publicPlans, type AccountRole } from "../plans";
+import { isLawyerDirectoryEnabled } from "../lib/lawyer-directory-gate";
 
 const router: IRouter = Router();
 
@@ -39,6 +40,7 @@ router.get("/plans/me", async (req, res): Promise<void> => {
       },
       lawyersPerSearch: role === "citizen" ? entitlement.lawyersPerSearch : null,
       plans: publicPlans(role),
+      lawyerDirectoryAvailable: isLawyerDirectoryEnabled(),
       upgradeAvailable: false,
       upgradeMessage: "Paid plans are not available yet. Monthly prices and a verified payment flow have not been configured.",
     });
