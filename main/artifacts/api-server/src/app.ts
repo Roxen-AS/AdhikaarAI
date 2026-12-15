@@ -177,4 +177,15 @@ if (process.env["SERVE_WEB_APP"] === "true") {
   });
 }
 
+const handleUnexpectedError: ErrorRequestHandler = (error, req, res, _next) => {
+  req.log.error({ err: error }, "Unhandled request error");
+  if (res.headersSent) {
+    res.destroy();
+    return;
+  }
+  res.setHeader("Cache-Control", "no-store");
+  res.status(500).json({ error: "Internal server error" });
+};
+app.use(handleUnexpectedError);
+
 export default app;
