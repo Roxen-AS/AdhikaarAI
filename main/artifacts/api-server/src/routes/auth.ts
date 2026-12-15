@@ -506,6 +506,27 @@ router.post("/auth/login", async (req, res): Promise<void> => {
 
     await startAccountSession(req, user);
 
+    // Validate after saving so a later reset can see and revoke this session.
+    // Lock the account to wait for a reset that has already started deleting sessions.
+    let credentialsStillCurrent = false;
+    try {
+      const [current] = await db.select({ passwordHash: users.passwordHash })
+        .from(users).where(eq(users.id, user.id)).for("update");
+      credentialsStillCurrent = current?.passwordHash === user.passwordHash;
+    } finally {
+      // A rejected login must not send a session cookie, even if store cleanup fails.
+      if (!credentialsStillCurrent) {
+        await new Promise<void>((resolve) => req.session.destroy((error) => {
+          if (error) req.log.warn({ err: error }, "Rejected sign-in session cleanup failed");
+          resolve();
+        }));
+      }
+    }
+    if (!credentialsStillCurrent) {
+      res.status(401).json({ error: "Invalid email or password" });
+      return;
+    }
+
     res.json({ id: user.id, email: user.email, name: user.name, role: user.role, isPlatformAdmin: user.isPlatformAdmin, emailVerified: user.emailVerified });
   } catch (err) {
     req.log.error({ err }, "Login error");
