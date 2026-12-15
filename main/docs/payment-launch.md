@@ -23,6 +23,8 @@ Implementation and production checks must include:
 
 Razorpay requires a plan before creating a subscription. Plans are recurring templates with a period and amount, so create and verify the four plans in the Dashboard after pricing is approved. See [Razorpay Create Plan API](https://razorpay.com/docs/api/payments/subscriptions/create-plan/?preferred-country=IN).
 
+Before wiring checkout, run `node scripts/check-razorpay-plans.mjs` from the app workspace with `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` set locally to test-mode credentials. For each of `CITIZEN_PRO`, `CITIZEN_MAX`, `LAWYER_PRO`, and `LAWYER_MAX`, set `RAZORPAY_<TIER>_PLAN_ID` and `RAZORPAY_<TIER>_AMOUNT_PAISE`. The check fetches plan metadata and verifies the ID, INR amount, and monthly interval. It makes read-only requests. [Razorpay plan lookup](https://github.com/razorpay/markdown-docs/blob/master/api/payments/subscriptions-custom.md#fetch-a-plan-by-id)
+
 ## Mobile store billing
 
 Do not embed Razorpay web checkout as the purchase route for digital plan entitlements in the iOS or Google Play app.
