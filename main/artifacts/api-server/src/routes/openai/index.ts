@@ -1,7 +1,7 @@
 import { Router, type IRouter } from "express";
 import { and, eq, asc, desc, exists, gt, inArray, isNotNull, lte, sql } from "drizzle-orm";
-import { aiRequestReservations, db, conversations, lawyerProfiles, legalSources, messages, monthlyUsage, users, type Message } from "@workspace/db";
-import { currentReviewedSourceIds, hasReviewedLegalMaterial, retrieveLegalSources } from "./sources";
+import { aiRequestReservations, db, conversations, lawyerProfiles, legalSourceChunks, legalSources, messages, monthlyUsage, users, type Message } from "@workspace/db";
+import { currentReviewedSourceDigests, hasReviewedLegalMaterial, matchingReviewDigests, retrieveLegalSources } from "./sources";
 import { legalSourceReviewCutoff } from "../../lib/legal-source-freshness";
 import { sanitizeLegalAnswer } from "../../lib/legal-answer-integrity";
 import { releaseAiRequest, reserveAiRequest } from "../../plans";
@@ -237,11 +237,14 @@ router.post("/openai/conversations", async (req, res): Promise<void> => {
 });
 
 async function messagesWithSourceStatus<T extends Pick<Message, "sources">>(rows: T[]) {
-  const references = rows.flatMap(row => row.sources);
-  const activeIds = await currentReviewedSourceIds([...new Set(references.map(source => source.id))]);
+  const sourceIds = new Set(rows.flatMap(row => row.sources.filter(source => source.reviewDigest).map(source => source.id)));
+  const currentDigests = await currentReviewedSourceDigests([...sourceIds]);
   return rows.map(({ sources, ...row }) => ({
     ...row,
-    sources: sources.map(source => ({ ...source, reviewUnavailable: !activeIds.has(source.id) })),
+    sources: sources.map(({ reviewDigest, ...source }) => ({
+      ...source,
+      reviewUnavailable: !reviewDigest || currentDigests.get(source.id) !== reviewDigest,
+    })),
   }));
 }
 
@@ -477,8 +480,21 @@ router.post("/openai/conversations/:id/messages", async (req, res): Promise<void
     const used = await db.transaction(async (tx) => {
       // Keep successful reviews stable through the answer and quota commit.
       const now = new Date();
-      const currentSources = await tx.select({ id: legalSources.id })
+      const currentSources = await tx.select({
+        sourceId: legalSources.id,
+        title: legalSources.title,
+        citation: legalSources.citation,
+        officialUrl: legalSources.officialUrl,
+        jurisdiction: legalSources.jurisdiction,
+        sourceAsOf: legalSources.sourceAsOf,
+        reviewedContentSha256: legalSources.reviewedContentSha256,
+        ordinal: legalSourceChunks.ordinal,
+        section: legalSourceChunks.section,
+        heading: legalSourceChunks.heading,
+        content: legalSourceChunks.content,
+      })
         .from(legalSources)
+        .innerJoin(legalSourceChunks, eq(legalSourceChunks.sourceId, legalSources.id))
         .innerJoin(users, eq(users.id, legalSources.reviewedBy))
         .innerJoin(lawyerProfiles, eq(lawyerProfiles.userId, users.id))
         .where(and(
@@ -493,7 +509,8 @@ router.post("/openai/conversations/:id/messages", async (req, res): Promise<void
           eq(lawyerProfiles.verified, true),
         ))
         .for("share");
-      if (currentSources.length !== sourceIds.length) {
+      const currentDigests = matchingReviewDigests(currentSources);
+      if (sourceReferences.some(source => currentDigests.get(source.id) !== source.reviewDigest)) {
         sourceReviewChanged = true;
         throw new Error("Source review changed during generation");
       }
@@ -528,7 +545,7 @@ router.post("/openai/conversations/:id/messages", async (req, res): Promise<void
     if (res.destroyed) return;
     res.write(`data: ${JSON.stringify({
       content: safeResponse,
-      sources: sourceReferences,
+      sources: sourceReferences.map(({ reviewDigest: _reviewDigest, ...reference }) => reference),
       usage: { used, limit: usage.limit, remaining: Math.max(0, usage.limit - used), resetsAt: usage.periodEnd },
     })}\n\n`);
     res.write(`data: ${JSON.stringify({ done: true })}\n\n`);

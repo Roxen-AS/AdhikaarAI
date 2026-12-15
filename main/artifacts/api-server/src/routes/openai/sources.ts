@@ -4,6 +4,7 @@ import { legalSourceReviewCutoff } from "../../lib/legal-source-freshness";
 
 export interface RetrievedLegalSource extends LegalSourceReference {
   excerpt: string;
+  reviewDigest: string;
 }
 
 interface CandidateRow extends LegalSourceReference {
@@ -12,7 +13,7 @@ interface CandidateRow extends LegalSourceReference {
   excerpt: string;
 }
 
-interface IntegrityRow extends LegalSourceReviewMaterial {
+export interface IntegrityRow extends LegalSourceReviewMaterial {
   sourceId: number;
   reviewedContentSha256: string | null;
   ordinal: number;
@@ -48,7 +49,7 @@ const sourceIntegrityColumns = `
          lsc.content`;
 const sourceIntegrityJoin = "join legal_source_chunks lsc on lsc.source_id = ls.id";
 
-function matchingReviewDigests(rows: IntegrityRow[]): Set<number> {
+export function matchingReviewDigests(rows: IntegrityRow[]): Map<number, string> {
   const materialBySource = new Map<number, { source: LegalSourceReviewMaterial; chunks: LegalSourceReviewChunk[]; reviewedHash: string | null }>();
   for (const row of rows) {
     let material = materialBySource.get(row.sourceId);
@@ -74,16 +75,16 @@ function matchingReviewDigests(rows: IntegrityRow[]): Set<number> {
     });
   }
 
-  const validSourceIds = new Set<number>();
+  const validDigests = new Map<number, string>();
   for (const [sourceId, material] of materialBySource) {
     if (material.reviewedHash && legalSourceReviewDigest(material.source, material.chunks) === material.reviewedHash) {
-      validSourceIds.add(sourceId);
+      validDigests.set(sourceId, material.reviewedHash);
     }
   }
-  return validSourceIds;
+  return validDigests;
 }
 
-async function verifiedSourceIds(ids: number[] | null): Promise<Set<number>> {
+async function verifiedSourceDigests(ids: number[] | null): Promise<Map<number, string>> {
   const now = new Date();
   const eligible = reviewEligibility("$1", "$2");
   const { rows } = await pool.query<IntegrityRow>(
@@ -96,12 +97,12 @@ async function verifiedSourceIds(ids: number[] | null): Promise<Set<number>> {
   return matchingReviewDigests(rows);
 }
 
-export async function currentReviewedSourceIds(ids: number[]): Promise<Set<number>> {
-  return ids.length ? verifiedSourceIds(ids) : new Set();
+export async function currentReviewedSourceDigests(ids: number[]): Promise<Map<number, string>> {
+  return ids.length ? verifiedSourceDigests(ids) : new Map();
 }
 
 export async function hasReviewedLegalMaterial(): Promise<boolean> {
-  return (await verifiedSourceIds(null)).size > 0;
+  return (await verifiedSourceDigests(null)).size > 0;
 }
 
 // With the simple PostgreSQL dictionary, conversational lead-ins become
@@ -195,13 +196,15 @@ export async function retrieveLegalSources(query: string): Promise<RetrievedLega
        order by ls.id, lsc.ordinal`,
       [sourceIds],
     );
-    const validSourceIds = matchingReviewDigests(integrityRows.rows);
+    const validDigests = matchingReviewDigests(integrityRows.rows);
     await client.query("commit");
 
     return candidates.rows
-      .filter((row) => validSourceIds.has(row.sourceId))
-      .slice(0, 5)
-      .map(({ sourceId: _sourceId, relevance: _relevance, ...source }) => source);
+      .flatMap(({ sourceId, relevance: _relevance, ...source }) => {
+        const reviewDigest = validDigests.get(sourceId);
+        return reviewDigest ? [{ ...source, reviewDigest }] : [];
+      })
+      .slice(0, 5);
   } catch (err) {
     await client.query("rollback").catch(() => undefined);
     throw err;

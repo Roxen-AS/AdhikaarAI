@@ -19,6 +19,8 @@ The review digest covers a versioned canonical JSON payload containing the sourc
 
 Before an answer is saved or sent to the user, the API buffers the generated text, keeps numeric `[n]` references only when they map to a source retrieved for that turn, and marks unsupported references. It removes model-generated links and URLs so they cannot appear to be reviewed official sources; users open links from the separate reviewed-source list. This is a citation-format safeguard only: it does not prove that a retrieved source supports the adjacent claim, so answers still need substantive legal review and users must check the official text.
 
+The API verifies the complete source text again before saving the answer and recording usage. If a source is edited or re-approved with different text during generation, the user can retry without losing a request from their allowance. Saved citations are tied to the review digest used for the answer. Chat history flags citations whose reviewed version is no longer available, including older citations saved without a digest. Assistant replies with those citations are excluded from context for new answers.
+
 Only an account marked as platform staff, with the lawyer role and an approved lawyer profile, can activate material. Keep this account limited to a qualified reviewer. The role flags alone are not legal advice or proof of competence; the reviewer must compare the exact text to current authoritative material and record that process.
 
 ## Launch limits

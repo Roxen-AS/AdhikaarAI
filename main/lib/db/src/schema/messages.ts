@@ -24,6 +24,7 @@ export interface LegalSourceReference {
   officialUrl: string;
   section: string | null;
   sourceAsOf: string | null;
+  reviewDigest?: string;
 }
 
 export const insertMessageSchema = createInsertSchema(messages).omit({
