@@ -30,6 +30,8 @@ export default function AuthPage() {
   const [acknowledgedPrivacyNotice, setAcknowledgedPrivacyNotice] = useState(false);
   const [legalAcceptanceRequired, setLegalAcceptanceRequired] = useState(false);
   const [signupAvailable, setSignupAvailable] = useState(false);
+  const [accountEmailAvailable, setAccountEmailAvailable] = useState<boolean | null>(null);
+  const requestingAccountEmail = forgotPassword || resendMode;
   const [inviteOnly, setInviteOnly] = useState(false);
   const [invitationCode, setInvitationCode] = useState("");
   const [signupStatusMessage, setSignupStatusMessage] = useState("Checking account setup…");
@@ -40,7 +42,7 @@ export default function AuthPage() {
   const { toast } = useToast();
 
   useEffect(() => {
-    if (tab !== "signup" || forgotPassword || resendMode) return;
+    if (tab !== "signup" && !requestingAccountEmail) return;
     let active = true;
     const controller = new AbortController();
     // A native client may be the first request to wake the staging API.
@@ -50,6 +52,7 @@ export default function AuthPage() {
     const timeout = window.setTimeout(() => controller.abort(), 120_000);
     setCheckingSignup(true);
     setSignupAvailable(false);
+    setAccountEmailAvailable(null);
     setSignupStatusMessage("Checking account setup…");
     fetch("/api/auth/signup-status", {
       credentials: "include",
@@ -57,12 +60,13 @@ export default function AuthPage() {
     })
       .then(async (response) => {
         if (!response.ok) throw new Error("Signup availability is unavailable");
-        return response.json() as Promise<{ available: boolean; message: string | null; inviteOnly?: boolean }>;
+        return response.json() as Promise<{ available: boolean; message: string | null; inviteOnly?: boolean; accountEmailAvailable?: boolean }>;
       })
       .then((data) => {
         if (!active) return;
         setSignupAvailable(data.available === true);
         setInviteOnly(data.inviteOnly === true);
+        setAccountEmailAvailable(data.accountEmailAvailable !== false); // Older APIs let the request itself report availability.
         setSignupStatusMessage(data.available ? "" : (data.message ?? "Account creation is temporarily unavailable."));
       })
       .catch(() => {
@@ -81,10 +85,11 @@ export default function AuthPage() {
       window.clearTimeout(timeout);
       controller.abort();
     };
-  }, [tab, forgotPassword, resendMode, signupCheckAttempt]);
+  }, [tab, requestingAccountEmail, signupCheckAttempt]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (requestingAccountEmail && (checkingSignup || accountEmailAvailable !== true)) return;
     setLoading(true);
     try {
       const legalAcceptance = {
@@ -109,6 +114,10 @@ export default function AuthPage() {
       });
 
       const data = await res.json();
+      if (requestingAccountEmail && res.status === 503) {
+        setAccountEmailAvailable(false);
+        return;
+      }
       if (resendMode) {
         setNotice(res.ok ? (data.message ?? "If verification is needed, a new email has been sent.") : (data.error ?? "Could not resend the verification email."));
         return;
@@ -170,24 +179,6 @@ export default function AuthPage() {
       login(data);
     } catch {
       toast({ title: "Error", description: "Something went wrong. Try again.", variant: "destructive" });
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const resendVerification = async () => {
-    if (!verificationEmail || loading) return;
-    setLoading(true);
-    try {
-      const response = await fetch("/api/auth/email/resend-verification", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: verificationEmail }),
-      });
-      const data = await response.json().catch(() => ({}));
-      setNotice(response.ok ? (data.message ?? "If verification is needed, a new email has been sent.") : (data.error ?? "Could not resend the verification email."));
-    } catch {
-      setNotice("Could not reach the service. Please try again.");
     } finally {
       setLoading(false);
     }
@@ -313,7 +304,7 @@ export default function AuthPage() {
               </div>
             </div>}
 
-            {notice && <div className="rounded-lg border border-border bg-background/60 p-3 text-sm text-muted-foreground" role="status">{notice}{verificationEmail && <Button type="button" variant="link" className="mt-1 h-auto p-0 text-primary" onClick={resendVerification} disabled={loading}>Resend verification email</Button>}</div>}
+            {notice && <div className="rounded-lg border border-border bg-background/60 p-3 text-sm text-muted-foreground" role="status">{notice}{verificationEmail && <Button type="button" variant="link" className="mt-1 h-auto p-0 text-primary" onClick={() => { setEmail(verificationEmail); setNotice(""); setVerificationEmail(""); setResendMode(true); }} disabled={loading}>Resend verification email</Button>}</div>}
 
             {!forgotPassword && !resendMode && (tab === "signup" || legalAcceptanceRequired) && (
               <div className="space-y-3 rounded-lg border border-border bg-background/40 p-3">
@@ -328,10 +319,23 @@ export default function AuthPage() {
               </div>
             )}
 
+            {requestingAccountEmail && (checkingSignup || accountEmailAvailable !== true) && (
+              <div role="status" className="rounded-lg border border-border bg-background/60 p-3 text-sm text-muted-foreground">
+                {checkingSignup ? signupStatusMessage : accountEmailAvailable === false
+                  ? "Account email is currently unavailable. Contact support for help accessing your account."
+                  : "We couldn’t check whether account email is available."}
+                {!checkingSignup && (
+                  <Button type="button" variant="link" className="mt-1 block h-auto p-0 text-primary" onClick={() => setSignupCheckAttempt(attempt => attempt + 1)}>
+                    Check again
+                  </Button>
+                )}
+              </div>
+            )}
+
             <Button
               type="submit"
               className="w-full bg-primary text-primary-foreground hover:bg-primary/90 h-11 font-semibold mt-2"
-              disabled={loading || (!forgotPassword && !resendMode && ((tab === "signup" && !signupAvailable) || ((tab === "signup" || legalAcceptanceRequired) && (!acceptedTerms || !acknowledgedPrivacyNotice))))}
+              disabled={loading || (requestingAccountEmail && (checkingSignup || accountEmailAvailable !== true)) || (!forgotPassword && !resendMode && ((tab === "signup" && !signupAvailable) || ((tab === "signup" || legalAcceptanceRequired) && (!acceptedTerms || !acknowledgedPrivacyNotice))))}
             >
               {loading ? (
                 <Loader2 className="h-4 w-4 animate-spin" />

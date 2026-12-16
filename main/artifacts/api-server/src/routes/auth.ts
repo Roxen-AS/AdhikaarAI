@@ -190,7 +190,7 @@ router.get("/auth/signup-status", (_req, res): void => {
   res.setHeader("Cache-Control", "no-store");
   const message = getSignupPauseReason();
   const inviteOnly = message === null && process.env.NODE_ENV === "production" && process.env.PUBLIC_SIGNUP_ENABLED !== "true";
-  res.json({ available: message === null, message, inviteOnly });
+  res.json({ available: message === null, message, inviteOnly, accountEmailAvailable: isAuthEmailConfigured() });
 });
 
 router.post("/auth/signup", async (req, res): Promise<void> => {
