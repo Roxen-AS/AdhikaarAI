@@ -95,7 +95,14 @@ if (expectedCommit) {
     console.log(`Deployed API commit matches ${expectedCommit}.`);
   }
 }
-if (!process.exitCode) await verifyPilot();
+if (!process.exitCode) {
+  const missingAsset = await request("/assets/adhikaar-missing-smoke-chunk.js");
+  assert.equal(missingAsset.status, 404, "Missing build assets must return 404");
+  assert.match(missingAsset.headers.get("cache-control") ?? "", /\bno-store\b/i);
+  await missingAsset.body?.cancel();
+  console.log("Missing build assets return an uncached 404.");
+  await verifyPilot();
+}
 
 async function verifyPilot() {
   const signup = await request("/api/auth/signup-status");

@@ -167,6 +167,10 @@ if (process.env["SERVE_WEB_APP"] === "true") {
     throw new Error("Web build not found. Build @workspace/adhikaar before starting with SERVE_WEB_APP=true.");
   }
   app.use(express.static(webRoot, { index: false, maxAge: "1y", immutable: true }));
+  app.use("/assets", (_req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    res.sendStatus(404);
+  });
   app.get(/.*/, (req, res, next) => {
     if (req.path === "/api" || req.path.startsWith("/api/")) {
       next();

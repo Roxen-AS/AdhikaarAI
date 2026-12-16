@@ -3,7 +3,7 @@ import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Button } from "@/components/ui/button";
 import { Switch, Route, Router as WouterRouter, useLocation, useSearch } from "wouter";
-import { lazy, Suspense, useEffect, type ComponentType } from "react";
+import { Component, lazy, Suspense, useEffect, type ComponentType, type ReactNode } from "react";
 import { AuthProvider, useAuth } from "@/contexts/AuthContext";
 
 const ChatPage = lazy(() => import("@/pages/chat-page"));
@@ -88,6 +88,57 @@ function AuthRoute() {
   return <AuthPage />;
 }
 
+class PageErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-background p-4 text-foreground">
+        <section className="w-full max-w-md space-y-3 rounded-2xl border border-border bg-card p-6 text-center">
+          <h1 className="text-xl font-semibold text-primary">Adhikaar.AI</h1>
+          <p role="alert" className="text-sm text-muted-foreground">This page couldn’t load. Check your connection and reload. Unsaved changes may be lost.</p>
+          <Button onClick={() => window.location.reload()}>Reload page</Button>
+        </section>
+      </main>
+    );
+  }
+}
+
+function AppRoutes() {
+  const [path] = useLocation();
+  return (
+    <PageErrorBoundary key={path}>
+      <Suspense fallback={<div className="min-h-screen bg-background text-foreground flex items-center justify-center" role="status" aria-live="polite">Loading Adhikaar.AI…</div>}>
+        <Switch>
+          <Route path="/privacy" component={PrivacyPage} />
+          <Route path="/terms" component={TermsPage} />
+          <Route path="/support" component={SupportPage} />
+          <Route path="/verify-email" component={VerifyEmailPage} />
+          <Route path="/reset-password" component={ResetPasswordPage} />
+          <Route path="/delete-account" component={AccountDeletionPage} />
+          <Route path="/auth" component={AuthRoute} />
+          <Route path="/" component={() => <ProtectedRoute component={ChatPage} />} />
+          <Route path="/lawyers" component={() => <ProtectedRoute component={LawyerDirectory} />} />
+          <Route path="/lawyer/dashboard" component={() => <ProtectedRoute component={LawyerDashboard} />} />
+          <Route path="/connections" component={() => <ProtectedRoute component={CitizenConnections} />} />
+          <Route path="/wallet" component={() => <ProtectedRoute component={WalletPage} />} />
+          <Route path="/verification" component={() => <ProtectedRoute component={IdentityVerificationPage} />} />
+          <Route path="/plans" component={() => <ProtectedRoute component={PlansPage} />} />
+          <Route path="/admin/verifications" component={() => <ProtectedRoute component={VerificationAdminPage} />} />
+          <Route path="/admin/legal-sources" component={() => <ProtectedRoute component={LegalSourcesAdminPage} />} />
+          <Route path="/admin/support" component={() => <ProtectedRoute component={SupportAdminPage} />} />
+          <Route path="/account" component={() => <ProtectedRoute component={AccountPage} />} />
+        </Switch>
+      </Suspense>
+    </PageErrorBoundary>
+  );
+}
+
 function App() {
   useEffect(() => {
     document.documentElement.classList.add("dark");
@@ -98,28 +149,7 @@ function App() {
       <AuthProvider>
         <TooltipProvider>
           <WouterRouter base={import.meta.env.BASE_URL.replace(/\/$/, "")}>
-            <Suspense fallback={<div className="min-h-screen bg-background text-foreground flex items-center justify-center" role="status" aria-live="polite">Loading Adhikaar.AI…</div>}>
-              <Switch>
-                <Route path="/privacy" component={PrivacyPage} />
-                <Route path="/terms" component={TermsPage} />
-                <Route path="/support" component={SupportPage} />
-                <Route path="/verify-email" component={VerifyEmailPage} />
-                <Route path="/reset-password" component={ResetPasswordPage} />
-                <Route path="/delete-account" component={AccountDeletionPage} />
-                <Route path="/auth" component={AuthRoute} />
-                <Route path="/" component={() => <ProtectedRoute component={ChatPage} />} />
-                <Route path="/lawyers" component={() => <ProtectedRoute component={LawyerDirectory} />} />
-                <Route path="/lawyer/dashboard" component={() => <ProtectedRoute component={LawyerDashboard} />} />
-                <Route path="/connections" component={() => <ProtectedRoute component={CitizenConnections} />} />
-                <Route path="/wallet" component={() => <ProtectedRoute component={WalletPage} />} />
-                <Route path="/verification" component={() => <ProtectedRoute component={IdentityVerificationPage} />} />
-                <Route path="/plans" component={() => <ProtectedRoute component={PlansPage} />} />
-                <Route path="/admin/verifications" component={() => <ProtectedRoute component={VerificationAdminPage} />} />
-                <Route path="/admin/legal-sources" component={() => <ProtectedRoute component={LegalSourcesAdminPage} />} />
-                <Route path="/admin/support" component={() => <ProtectedRoute component={SupportAdminPage} />} />
-                <Route path="/account" component={() => <ProtectedRoute component={AccountPage} />} />
-              </Switch>
-            </Suspense>
+            <AppRoutes />
           </WouterRouter>
           <Toaster />
         </TooltipProvider>
