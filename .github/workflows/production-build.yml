@@ -61,6 +61,8 @@ jobs:
           test -f artifacts/mockup-sandbox/dist/index.html
           test -f artifacts/adhikaar/dist/public/index.html
           test -f artifacts/api-server/dist/index.mjs
+      - name: Check legal answer and source integrity
+        run: node --test scripts/check-legal-integrity.test.mjs
       - name: Smoke test production startup and migrations
         shell: bash
         env:

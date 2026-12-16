@@ -951,7 +951,7 @@ export default function ChatPage() {
                       </div>
                     ) : (
                       <div className="prose prose-invert prose-sm md:prose-base max-w-none prose-headings:text-foreground prose-headings:font-semibold prose-h2:text-base prose-h2:border-b prose-h2:border-border/50 prose-h2:pb-2 prose-h2:mb-3 prose-h3:text-sm prose-h3:text-primary/90 prose-p:text-foreground/85 prose-p:leading-relaxed prose-li:text-foreground/85 prose-strong:text-foreground prose-strong:font-semibold prose-code:bg-black/40 prose-code:text-primary prose-code:px-1.5 prose-code:py-0.5 prose-code:rounded prose-code:text-xs prose-pre:bg-black/50 prose-pre:border prose-pre:border-border prose-hr:border-border/40 prose-blockquote:border-l-primary/60 prose-blockquote:text-muted-foreground">
-                        <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                        <ReactMarkdown remarkPlugins={[remarkGfm]} disallowedElements={["a", "img"]} unwrapDisallowed>
                           {msg.content}
                         </ReactMarkdown>
                       </div>
