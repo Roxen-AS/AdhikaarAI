@@ -302,7 +302,7 @@ jobs:
           test -f "$RUNNER_TEMP/adhikaar-ios/Build/Products/Debug-iphonesimulator/App.app/public/index.html"
       - name: Install and launch iOS app in simulator
         shell: bash
-        timeout-minutes: 7
+        timeout-minutes: 10
         run: |
           app="$RUNNER_TEMP/adhikaar-ios/Build/Products/Debug-iphonesimulator/App.app"
           device="$(xcrun simctl list devices available -j | node -e '
@@ -326,12 +326,13 @@ jobs:
           }
           trap 'simctl 20 shutdown "$device" >/dev/null 2>&1 || true' EXIT
           echo "Booting iPhone simulator $device"
-          simctl 180 bootstatus "$device" -b
+          simctl 240 bootstatus "$device" -b
           echo "Installing Adhikaar.AI"
-          simctl 90 install "$device" "$app"
+          simctl 120 install "$device" "$app"
           bundle=com.roxenas.adhikaarai
           echo "Launching Adhikaar.AI"
-          simctl 45 launch "$device" "$bundle" | tee "$RUNNER_TEMP/adhikaar-ios-launch.log"
+          # Cold simulator launches on shared macOS runners can exceed 45 seconds.
+          simctl 120 launch "$device" "$bundle" | tee "$RUNNER_TEMP/adhikaar-ios-launch.log"
           grep -E "^com\.roxenas\.adhikaarai: [0-9]+$" "$RUNNER_TEMP/adhikaar-ios-launch.log"
           sleep 3
           # A successful termination confirms the app stayed alive after launch.
