@@ -3,6 +3,8 @@ import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:http";
+import { createServer as createHttpsServer } from "node:https";
+import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { setTimeout as delay } from "node:timers/promises";
 import { LEGAL_DOCUMENT_VERSIONS } from "../lib/api-zod/src/legal-acceptance.ts";
@@ -19,6 +21,22 @@ let reply = "Synthetic answer [1]";
 let finishReason = "stop";
 let modelCalls = 0;
 let beforeReply;
+let fallbackReply = "Unsupported fallback [9]";
+let fallbackCalls = 0;
+const [key, cert] = await Promise.all([readFile(process.argv[2]), readFile(process.argv[3])]);
+const fallbackKey = randomUUID();
+const fallbackProvider = createHttpsServer({ key, cert }, async (req, res) => {
+  if (req.headers.authorization !== "Bearer " + fallbackKey) {
+    res.writeHead(401).end();
+    return;
+  }
+  for await (const _chunk of req) { /* Consume the synthetic request. */ }
+  fallbackCalls++;
+  res.writeHead(200, { "Content-Type": "text/event-stream" });
+  res.end("data: " + JSON.stringify({
+    choices: [{ delta: { content: fallbackReply }, finish_reason: "stop" }],
+  }) + "\n\ndata: [DONE]\n\n");
+});
 const provider = createServer(async (req, res) => {
   try {
     for await (const _chunk of req) { /* Consume the synthetic request. */ }
@@ -38,6 +56,8 @@ let apiExit;
 try {
   provider.listen(0, "127.0.0.1");
   await once(provider, "listening");
+  fallbackProvider.listen(0, "127.0.0.1");
+  await once(fallbackProvider, "listening");
   const portProbe = createServer();
   portProbe.listen(0, "127.0.0.1");
   await once(portProbe, "listening");
@@ -49,7 +69,10 @@ try {
     env: {
       ...process.env, PORT: String(port), NODE_ENV: "production",
       SESSION_SECRET: "synthetic-ci-legal-chat", RENDER_EXTERNAL_HOSTNAME: "pilot.invalid",
-      AI_PROVIDER_PRIVACY_REVIEWED: "true", AI_FALLBACK_PRIVACY_REVIEWED: "false",
+      AI_PROVIDER_PRIVACY_REVIEWED: "true", AI_FALLBACK_PRIVACY_REVIEWED: "true",
+      AI_FALLBACK_BASE_URL: "https://127.0.0.1:" + fallbackProvider.address().port + "/v1",
+      AI_FALLBACK_API_KEY: fallbackKey, AI_FALLBACK_MODEL: "synthetic-fallback",
+      NODE_EXTRA_CA_CERTS: process.argv[3],
       AI_INTEGRATIONS_OPENAI_BASE_URL: "http://127.0.0.1:" + provider.address().port + "/v1",
       AI_INTEGRATIONS_OPENAI_API_KEY: "synthetic-local-only",
       SERVE_WEB_APP: "false", LOG_LEVEL: "error",
@@ -133,6 +156,7 @@ try {
   }
   await json(path, 422, citizen.cookie, prompt("unlikelyunknown" + randomUUID().replaceAll("-", "")));
   assert.equal(modelCalls, 0);
+  assert.equal(fallbackCalls, 0);
   await usage(0);
 
   reply = "Unsupported answer [9]";
@@ -147,21 +171,31 @@ try {
   finishReason = "stop";
   assert.equal((await send())[0].content, reply);
   await usage(1);
+  assert.equal(fallbackCalls, 2, "Only failed primary attempts should reach the fallback");
 
+  reply = "Primary failed [9]";
+  fallbackReply = "Synthetic fallback answer [1]";
+  assert.equal((await send())[0].content, fallbackReply);
+  assert.equal(fallbackCalls, 3);
+  await usage(2);
+
+  reply = "Synthetic answer [1]";
   beforeReply = async () => {
     await db.query("update legal_source_chunks set content = content || ' changed' where source_id=$1", [source.id]);
     await approve();
   };
   assert.match((await send())[0].error, /source review changed/i);
-  await usage(1);
+  await usage(2);
+  assert.equal(fallbackCalls, 3);
   const history = await json("/openai/conversations/" + conversation.id, 200, citizen.cookie);
   assert.ok(history.messages.find(message => message.role === "assistant").sources[0].reviewUnavailable);
-  console.log("Legal chat regression passed: unmatched query, invalid citation, incomplete response, valid answer, and source revision during generation.");
+  console.log("Legal chat regression passed: unmatched query, invalid citation, incomplete response, valid answer, authenticated fallback, and source revision during generation.");
 } finally {
   if (api && api.exitCode === null && api.signalCode === null) {
     api.kill();
     await apiExit;
   }
   if (provider.listening) await new Promise(resolve => provider.close(resolve));
+  if (fallbackProvider.listening) await new Promise(resolve => fallbackProvider.close(resolve));
   await db.end();
 }
