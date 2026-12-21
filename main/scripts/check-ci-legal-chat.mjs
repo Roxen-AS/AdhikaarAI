@@ -1,0 +1,167 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { createRequire } from "node:module";
+import { setTimeout as delay } from "node:timers/promises";
+import { LEGAL_DOCUMENT_VERSIONS } from "../lib/api-zod/src/legal-acceptance.ts";
+
+const databaseUrl = new URL(process.env.DATABASE_URL);
+assert.equal(databaseUrl.hostname, "127.0.0.1");
+assert.equal(databaseUrl.pathname, "/adhikaar_ci");
+const { Client } = createRequire(new URL("../lib/db/package.json", import.meta.url))("pg");
+const bcrypt = createRequire(new URL("../artifacts/api-server/package.json", import.meta.url))("bcryptjs");
+const db = new Client({ connectionString: databaseUrl.href, connectionTimeoutMillis: 5000 });
+await db.connect();
+
+let reply = "Synthetic answer [1]";
+let finishReason = "stop";
+let modelCalls = 0;
+let beforeReply;
+const provider = createServer(async (req, res) => {
+  try {
+    for await (const _chunk of req) { /* Consume the synthetic request. */ }
+    modelCalls++;
+    await beforeReply?.();
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    res.end("data: " + JSON.stringify({
+      choices: [{ delta: { content: reply }, finish_reason: finishReason }],
+    }) + "\n\ndata: [DONE]\n\n");
+  } catch {
+    res.writeHead(500).end();
+  }
+});
+
+let api;
+let apiExit;
+try {
+  provider.listen(0, "127.0.0.1");
+  await once(provider, "listening");
+  const portProbe = createServer();
+  portProbe.listen(0, "127.0.0.1");
+  await once(portProbe, "listening");
+  const port = portProbe.address().port;
+  await new Promise(resolve => portProbe.close(resolve));
+
+  api = spawn(process.execPath, ["artifacts/api-server/dist/index.mjs"], {
+    stdio: "inherit",
+    env: {
+      ...process.env, PORT: String(port), NODE_ENV: "production",
+      SESSION_SECRET: "synthetic-ci-legal-chat", RENDER_EXTERNAL_HOSTNAME: "pilot.invalid",
+      AI_PROVIDER_PRIVACY_REVIEWED: "true", AI_FALLBACK_PRIVACY_REVIEWED: "false",
+      AI_INTEGRATIONS_OPENAI_BASE_URL: "http://127.0.0.1:" + provider.address().port + "/v1",
+      AI_INTEGRATIONS_OPENAI_API_KEY: "synthetic-local-only",
+      SERVE_WEB_APP: "false", LOG_LEVEL: "error",
+    },
+  });
+  apiExit = once(api, "exit");
+  const base = "http://127.0.0.1:" + port + "/api";
+  let ready = false;
+  for (let attempt = 0; attempt < 60 && api.exitCode === null && !ready; attempt++) {
+    ready = await fetch(base + "/healthz", { signal: AbortSignal.timeout(1500) }).then(r => r.ok, () => false);
+    if (!ready) await delay(250);
+  }
+  assert.ok(ready, "Synthetic API did not become ready");
+
+  const request = (path, cookie, body) => fetch(base + path, {
+    method: body ? "POST" : "GET",
+    headers: {
+      Origin: "https://pilot.invalid", "X-Forwarded-Proto": "https",
+      ...(cookie ? { Cookie: cookie } : {}), ...(body ? { "Content-Type": "application/json" } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(20_000),
+  });
+  const json = async (path, expected, cookie, body) => {
+    const response = await request(path, cookie, body);
+    assert.equal(response.status, expected, path);
+    return response.json();
+  };
+  const password = randomUUID();
+  const hash = await bcrypt.hash(password, 12);
+  async function account(role, staff = false) {
+    const email = randomUUID() + "@example.test";
+    const { rows: [user] } = await db.query(
+      "insert into users(email,name,role,password_hash,is_platform_admin) values ($1,'Synthetic CI user',$2,$3,$4) returning id",
+      [email, role, hash, staff],
+    );
+    await db.query(
+      "insert into user_legal_acceptances (user_id,document_type,document_version) values ($1,'terms',$2),($1,'privacy_notice',$3)",
+      [user.id, LEGAL_DOCUMENT_VERSIONS.terms, LEGAL_DOCUMENT_VERSIONS.privacyNotice],
+    );
+    if (role === "lawyer") await db.query("insert into lawyer_profiles (user_id,verified,verification_status) values ($1,true,'verified')", [user.id]);
+    const login = await request("/auth/login", null, { email, password });
+    assert.equal(login.status, 200);
+    const cookie = login.headers.get("set-cookie")?.split(";")[0];
+    assert.ok(cookie);
+    await login.body?.cancel();
+    return { id: user.id, cookie };
+  }
+  const staff = await account("lawyer", true);
+  const citizen = await account("citizen");
+  const marker = "syntheticfixture" + randomUUID().replaceAll("-", "");
+  const source = (await db.query(
+    "insert into legal_sources(title,citation,official_url,source_as_of,content_sha256) values ('Synthetic fixture','Synthetic citation','https://www.indiacode.nic.in/synthetic','Test version',$1) returning id",
+    [marker],
+  )).rows[0];
+  await db.query("insert into legal_source_chunks(source_id,ordinal,heading,content) values($1,0,'Fixture',$2)", [source.id, marker + " original evidence"]);
+  const sourcePath = "/legal-sources/" + source.id;
+  const approve = async () => {
+    const detail = await json(sourcePath, 200, staff.cookie);
+    await json(sourcePath + "/review", 200, staff.cookie, {
+      status: "active", confirmed: true, expectedDigest: detail.currentDigest,
+      reviewNote: "Synthetic review compared the test fixture.",
+    });
+  };
+  await approve();
+  const conversation = await json("/openai/conversations", 201, citizen.cookie, { title: "Synthetic", mode: "citizen", language: "en" });
+  const path = "/openai/conversations/" + conversation.id + "/messages";
+  const prompt = content => ({ content, mode: "citizen", language: "en" });
+  async function send() {
+    const response = await request(path, citizen.cookie, prompt(marker));
+    assert.equal(response.status, 200);
+    return (await response.text()).split("\n").filter(line => line.startsWith("data: ")).map(line => JSON.parse(line.slice(6)));
+  }
+  async function usage(expected) {
+    const { rows: [counts] } = await db.query(`
+      select (select coalesce(sum(ai_requests),0)::int from monthly_usage where user_id=$1) as used,
+             (select count(*)::int from ai_request_reservations where user_id=$1) as reservations,
+             (select count(*)::int from messages where conversation_id=$2) as messages
+    `, [citizen.id, conversation.id]);
+    assert.deepEqual(counts, { used: expected, reservations: 0, messages: expected * 2 });
+  }
+  await json(path, 422, citizen.cookie, prompt("unlikelyunknown" + randomUUID().replaceAll("-", "")));
+  assert.equal(modelCalls, 0);
+  await usage(0);
+
+  reply = "Unsupported answer [9]";
+  assert.ok((await send())[0].error);
+  await usage(0);
+  reply = "Incomplete answer [1]";
+  finishReason = "length";
+  assert.ok((await send())[0].error);
+  await usage(0);
+
+  reply = "Synthetic answer [1]";
+  finishReason = "stop";
+  assert.equal((await send())[0].content, reply);
+  await usage(1);
+
+  beforeReply = async () => {
+    await db.query("update legal_source_chunks set content = content || ' changed' where source_id=$1", [source.id]);
+    await approve();
+  };
+  assert.match((await send())[0].error, /source review changed/i);
+  await usage(1);
+  const history = await json("/openai/conversations/" + conversation.id, 200, citizen.cookie);
+  assert.ok(history.messages.find(message => message.role === "assistant").sources[0].reviewUnavailable);
+  console.log("Legal chat regression passed: unmatched query, invalid citation, incomplete response, valid answer, and source revision during generation.");
+} finally {
+  if (api && api.exitCode === null && api.signalCode === null) {
+    api.kill();
+    await apiExit;
+  }
+  if (provider.listening) await new Promise(resolve => provider.close(resolve));
+  await db.end();
+}
