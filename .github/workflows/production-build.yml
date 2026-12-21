@@ -206,6 +206,14 @@ jobs:
       - name: Build and sync Android assets
         env:
           VITE_API_BASE_URL: ${{ inputs.android_api_origin }}
+          VITE_LEGAL_OPERATOR_NAME: ${{ vars.VITE_LEGAL_OPERATOR_NAME }}
+          VITE_LEGAL_REGISTERED_ADDRESS: ${{ vars.VITE_LEGAL_REGISTERED_ADDRESS }}
+          VITE_LEGAL_SUPPORT_EMAIL: ${{ vars.VITE_LEGAL_SUPPORT_EMAIL }}
+          VITE_LEGAL_SUPPORT_PHONE: ${{ vars.VITE_LEGAL_SUPPORT_PHONE }}
+          VITE_LEGAL_GRIEVANCE_OFFICER: ${{ vars.VITE_LEGAL_GRIEVANCE_OFFICER }}
+          VITE_LEGAL_GRIEVANCE_EMAIL: ${{ vars.VITE_LEGAL_GRIEVANCE_EMAIL }}
+          VITE_LEGAL_GRIEVANCE_PHONE: ${{ vars.VITE_LEGAL_GRIEVANCE_PHONE }}
+          VITE_LEGAL_PRIVACY_EMAIL: ${{ vars.VITE_LEGAL_PRIVACY_EMAIL }}
         run: |
           if [[ "$GITHUB_EVENT_NAME" == 'workflow_dispatch' ]]; then
             node ../../scripts/configure-ios-api-domain.mjs --validate-only
@@ -287,6 +295,14 @@ jobs:
       - name: Build and sync iOS assets
         env:
           VITE_API_BASE_URL: ${{ inputs.android_api_origin || 'https://api.example.com' }}
+          VITE_LEGAL_OPERATOR_NAME: ${{ vars.VITE_LEGAL_OPERATOR_NAME }}
+          VITE_LEGAL_REGISTERED_ADDRESS: ${{ vars.VITE_LEGAL_REGISTERED_ADDRESS }}
+          VITE_LEGAL_SUPPORT_EMAIL: ${{ vars.VITE_LEGAL_SUPPORT_EMAIL }}
+          VITE_LEGAL_SUPPORT_PHONE: ${{ vars.VITE_LEGAL_SUPPORT_PHONE }}
+          VITE_LEGAL_GRIEVANCE_OFFICER: ${{ vars.VITE_LEGAL_GRIEVANCE_OFFICER }}
+          VITE_LEGAL_GRIEVANCE_EMAIL: ${{ vars.VITE_LEGAL_GRIEVANCE_EMAIL }}
+          VITE_LEGAL_GRIEVANCE_PHONE: ${{ vars.VITE_LEGAL_GRIEVANCE_PHONE }}
+          VITE_LEGAL_PRIVACY_EMAIL: ${{ vars.VITE_LEGAL_PRIVACY_EMAIL }}
         run: |
           node ../../scripts/configure-ios-api-domain.mjs
           corepack pnpm run build
