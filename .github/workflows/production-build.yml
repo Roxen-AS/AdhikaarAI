@@ -68,7 +68,6 @@ jobs:
         env:
           DATABASE_URL: postgresql://postgres:local-ci-only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/adhikaar_ci
           NODE_ENV: production
-          PORT: '39184'
           SERVE_WEB_APP: 'true'
           SESSION_SECRET: local-ci-only
           RENDER_EXTERNAL_HOSTNAME: pilot.invalid
@@ -78,11 +77,31 @@ jobs:
           PUBLIC_SIGNUP_ENABLED: 'false'
           LAWYER_DIRECTORY_ENABLED: 'false'
         run: |
-          node --enable-source-maps artifacts/api-server/dist/index.mjs > smoke-server.log 2>&1 &
-          server_pid=$!
-          trap 'result=$?; kill "$server_pid" 2>/dev/null || true; if [[ "$result" -ne 0 ]]; then cat smoke-server.log; fi' EXIT
-          base="http://127.0.0.1:$PORT"
-          curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 "$base/" > /dev/null
+          touch smoke-server.log
+          server_pid=
+          trap 'result=$?; if [[ -n "$server_pid" ]]; then kill "$server_pid" 2>/dev/null || true; fi; if [[ "$result" -ne 0 ]]; then cat smoke-server.log; fi' EXIT
+          start_smoke_server() {
+            PORT="$(node -e '
+              const server = require("node:net").createServer();
+              server.listen(0, "127.0.0.1", () => {
+                console.log(server.address().port);
+                server.close();
+              });
+            ')"
+            export PORT
+            base="http://127.0.0.1:$PORT"
+            node --enable-source-maps artifacts/api-server/dist/index.mjs >> smoke-server.log 2>&1 &
+            server_pid=$!
+            for attempt in {1..30}; do
+              kill -0 "$server_pid" 2>/dev/null || return 1
+              if curl --fail --silent --max-time 2 "$base/" > /dev/null; then
+                return 0
+              fi
+              sleep 1
+            done
+            return 1
+          }
+          start_smoke_server
           test "$(curl --silent --show-error -o /dev/null -w '%{http_code}' "$base/api/healthz")" = 503
           node lib/db/src/migration-status.mjs
           if node lib/db/src/migration-status.mjs --require-current; then
@@ -91,6 +110,7 @@ jobs:
           fi
           kill "$server_pid"
           wait "$server_pid" || true
+          server_pid=
           corepack pnpm --filter @workspace/db migration:apply
           corepack pnpm --filter @workspace/db migration:apply
           node lib/db/src/migration-status.mjs --require-current
@@ -109,9 +129,8 @@ jobs:
             await db.end();
           }
           NODE
-          node --enable-source-maps artifacts/api-server/dist/index.mjs >> smoke-server.log 2>&1 &
-          server_pid=$!
-          curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 "$base/api/healthz" > /dev/null
+          start_smoke_server
+          curl --fail --silent --show-error --max-time 10 "$base/api/healthz" > /dev/null
           node scripts/check-pilot-deployment.mjs "$base" "$RENDER_GIT_COMMIT"
           body='{"password":synthetic-body-marker}'
           status="$(curl --silent --show-error -o body-error.json -w '%{http_code}' \
