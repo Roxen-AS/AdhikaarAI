@@ -1,5 +1,5 @@
 import { Router, type IRouter } from "express";
-import { and, desc, eq, notInArray } from "drizzle-orm";
+import { and, desc, eq, ne, notInArray, sql } from "drizzle-orm";
 import { db, users, lawyerProfiles, lawyerVerificationReviews } from "@workspace/db";
 import { enforceRateLimits } from "./rate-limit";
 
@@ -229,6 +229,8 @@ router.post("/verification/lawyer/:userId/review", async (req, res): Promise<voi
     const outcome = await db.transaction(async (tx) => {
       const [existing] = await tx.select({
         status: lawyerProfiles.verificationStatus,
+        barId: lawyerProfiles.barId,
+        barCouncil: lawyerProfiles.barCouncil,
         verified: lawyerProfiles.verified,
         submittedAt: lawyerProfiles.verificationSubmittedAt,
         reviewedAt: lawyerProfiles.verificationReviewedAt,
@@ -239,6 +241,27 @@ router.post("/verification/lawyer/:userId/review", async (req, res): Promise<voi
       const eligible = status === "revoked" ? existing.verified : existing.status === "pending" && !existing.verified;
       const revision = (existing.reviewedAt ?? existing.submittedAt)?.toISOString() ?? null;
       if (!eligible || revision !== expectedRevision) return { kind: "conflict" as const };
+
+      if (status === "verified") {
+        if (!existing.barId?.trim() || !existing.barCouncil?.trim()) return { kind: "incomplete" as const };
+
+        // Serialize approvals for the same enrollment, including case and whitespace variants.
+        const normalize = (value: typeof lawyerProfiles.barId | typeof lawyerProfiles.barCouncil | string) =>
+          sql<string>`regexp_replace(lower(${value}), '[[:space:]]+', '', 'g')`;
+        const enrollmentId = normalize(existing.barId);
+        const council = normalize(existing.barCouncil);
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(
+          jsonb_build_array(${council}, ${enrollmentId})::text, 0
+        ))`);
+        const [duplicate] = await tx.select({ userId: lawyerProfiles.userId })
+          .from(lawyerProfiles).where(and(
+            ne(lawyerProfiles.userId, lawyerUserId),
+            eq(lawyerProfiles.verified, true),
+            sql`${normalize(lawyerProfiles.barId)} = ${enrollmentId}`,
+            sql`${normalize(lawyerProfiles.barCouncil)} = ${council}`,
+          )).limit(1);
+        if (duplicate) return { kind: "duplicate" as const };
+      }
 
       const [profile] = await tx.update(lawyerProfiles).set({
         verificationStatus: status,
@@ -263,6 +286,8 @@ router.post("/verification/lawyer/:userId/review", async (req, res): Promise<voi
       return { kind: "updated" as const, profile };
     });
     if (outcome.kind === "missing") { res.status(404).json({ error: "Lawyer profile not found" }); return; }
+    if (outcome.kind === "incomplete") { res.status(409).json({ error: "The enrollment ID or State Bar Council is missing. Request corrected details before approval." }); return; }
+    if (outcome.kind === "duplicate") { res.status(409).json({ error: "This enrollment is already approved on another account. Resolve the duplicate before approving this profile." }); return; }
     if (outcome.kind === "conflict") { res.status(409).json({ error: "This enrollment changed. Refresh and check the current details before recording a decision." }); return; }
     res.json(outcome.profile);
   } catch (err) {

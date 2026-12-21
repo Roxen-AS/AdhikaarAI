@@ -183,6 +183,7 @@ jobs:
           openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
             -subj /CN=127.0.0.1 -addext subjectAltName=IP:127.0.0.1 \
             -keyout "$RUNNER_TEMP/pilot-key.pem" -out "$RUNNER_TEMP/pilot-cert.pem"
+          BASE_URL="$base" node scripts/check-ci-enrollment-approval.mjs
           BASE_URL="$base" node scripts/check-ci-mobile-sessions.mjs \
             "$RUNNER_TEMP/pilot-key.pem" "$RUNNER_TEMP/pilot-cert.pem"
 
