@@ -1063,7 +1063,7 @@ export default function ChatPage() {
                 <Textarea
                   value={inputValue}
                   onChange={(e) => setInputValue(e.target.value)}
-                  aria-describedby={chatPaused ? "legal-chat-status" : sourceMatchHint ? "source-match-hint" : undefined}
+                  aria-describedby={["chat-privacy-hint", chatPaused ? "legal-chat-status" : sourceMatchHint ? "source-match-hint" : ""].filter(Boolean).join(" ")}
                   onKeyDown={handleKeyDown}
                   placeholder={chatPaused ? "Legal chat is unavailable" : "Ask your legal question..."}
                   readOnly={chatPaused}
@@ -1091,7 +1091,10 @@ export default function ChatPage() {
                 </Button>
               </div>
             </div>
-            <p className="max-w-3xl mx-auto mt-2 text-center text-xs text-muted-foreground/40">
+            <p id="chat-privacy-hint" className="max-w-3xl mx-auto mt-2 text-center text-xs text-muted-foreground">
+              Remove personal identifiers, Aadhaar numbers, passwords, OTPs and confidential case details before sending.
+            </p>
+            <p className="max-w-3xl mx-auto mt-1 text-center text-xs text-muted-foreground/60">
               Adhikaar.AI provides legal information based on Indian law — not
               formal legal advice. Consult a licensed advocate for your specific
               situation.

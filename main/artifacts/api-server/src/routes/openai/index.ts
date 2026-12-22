@@ -4,6 +4,7 @@ import { aiRequestReservations, db, conversations, lawyerProfiles, legalSourceCh
 import { currentReviewedSourceDigests, hasReviewedLegalMaterial, matchingReviewDigests, retrieveLegalSources } from "./sources";
 import { legalSourceReviewCutoff } from "../../lib/legal-source-freshness";
 import { sanitizeLegalAnswer } from "../../lib/legal-answer-integrity";
+import { containsExplicitChatSecret } from "../../lib/chat-privacy";
 import { releaseAiRequest, reserveAiRequest } from "../../plans";
 import {
   CreateOpenaiConversationBody,
@@ -355,6 +356,12 @@ router.post("/openai/conversations/:id/messages", async (req, res): Promise<void
   const mode = account.role === "lawyer" ? "lawyer" : "citizen";
   const language = body.data.language ?? conversation.language;
   const userContent = body.data.content;
+  if (containsExplicitChatSecret(userContent)) {
+    res.status(400).json({
+      error: "Remove identity numbers, passwords, OTPs and other credentials before sending. Your question was not saved or forwarded to the AI provider.",
+    });
+    return;
+  }
   const usage = await reserveAiRequest(userId, mode, account);
   const reservationId = usage.id;
   if (!reservationId) {
@@ -397,6 +404,7 @@ router.post("/openai/conversations/:id/messages", async (req, res): Promise<void
     const recentContext: { role: "user" | "assistant"; content: string }[] = [];
     let remainingHistoryCharacters = MAX_HISTORY_CHARACTERS;
     for (const message of await messagesWithSourceStatus(history)) {
+      if (containsExplicitChatSecret(message.content)) continue;
       if (message.role === "assistant" && (!message.sources.length || message.sources.some(source => source.reviewUnavailable))) continue;
       if (message.content.length > remainingHistoryCharacters) break;
       recentContext.push({ role: message.role === "assistant" ? "assistant" : "user", content: message.content });

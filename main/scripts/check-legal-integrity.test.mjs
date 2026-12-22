@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { containsExplicitChatSecret } from "../artifacts/api-server/src/lib/chat-privacy.ts";
 import { sanitizeLegalAnswer } from "../artifacts/api-server/src/lib/legal-answer-integrity.ts";
 import { legalSourceNeedsReview, legalSourceReviewCutoff } from "../artifacts/api-server/src/lib/legal-source-freshness.ts";
 import { legalSourceReviewDigest } from "../artifacts/api-server/src/lib/legal-source-integrity.ts";
@@ -36,4 +37,23 @@ test("expired, missing and future reviews require a new review", () => {
   assert.equal(legalSourceNeedsReview(cutoff, now), true);
   assert.equal(legalSourceNeedsReview(new Date(now.getTime() + 1), now), true);
   assert.equal(legalSourceNeedsReview(null, now), true);
+});
+
+test("legal chat blocks labelled credentials without rejecting ordinary legal questions", () => {
+  for (const content of [
+    "Aadhaar number: 0000 0000 0000",
+    "Aadhar card no. 0000-0000-0000",
+    "आधार नंबर: ०००० ०००० ००००",
+    "OTP is 000000",
+    "verification code: 0000",
+    "password = fixture-secret",
+    "UPI PIN: 0000",
+    "api_key: fixture-key",
+  ]) assert.equal(containsExplicitChatSecret(content), true, content);
+  for (const content of [
+    "Can a landlord demand my Aadhaar number?",
+    "What are my rights if someone asks for my OTP?",
+    "How do I report password theft?",
+    "What is the appeal procedure for case 123456789012?",
+  ]) assert.equal(containsExplicitChatSecret(content), false, content);
 });

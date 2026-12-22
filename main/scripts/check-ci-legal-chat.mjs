@@ -154,6 +154,12 @@ try {
     `, [citizen.id, conversation.id]);
     assert.deepEqual(counts, { used: expected, reservations: 0, messages: expected * 2 });
   }
+  const sensitive = await json(path, 400, citizen.cookie, prompt(marker + " Aadhaar number: 0000 0000 0000"));
+  assert.match(sensitive.error, /remove identity numbers/i);
+  assert.equal(modelCalls, 0);
+  assert.equal(fallbackCalls, 0);
+  await usage(0);
+
   await json(path, 422, citizen.cookie, prompt("unlikelyunknown" + randomUUID().replaceAll("-", "")));
   assert.equal(modelCalls, 0);
   assert.equal(fallbackCalls, 0);
@@ -189,7 +195,7 @@ try {
   assert.equal(fallbackCalls, 3);
   const history = await json("/openai/conversations/" + conversation.id, 200, citizen.cookie);
   assert.ok(history.messages.find(message => message.role === "assistant").sources[0].reviewUnavailable);
-  console.log("Legal chat regression passed: unmatched query, invalid citation, incomplete response, valid answer, authenticated fallback, and source revision during generation.");
+  console.log("Legal chat regression passed: blocked credentials, unmatched query, invalid citation, incomplete response, valid answer, authenticated fallback, and source revision during generation.");
 } finally {
   if (api && api.exitCode === null && api.signalCode === null) {
     api.kill();

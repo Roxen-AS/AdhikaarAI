@@ -27,6 +27,7 @@ The deployment currently has no configured payment webhook or paid-plan ledger. 
 
 - Confirm and publish the actual database backup / point-in-time recovery retention and object-storage version/deletion behavior.
 - Set and verify request-log retention in the hosting provider. Application request logs omit query strings and request bodies, but infrastructure logs are controlled separately.
+- The chat composer asks users to remove personal identifiers and confidential facts. The API rejects common explicitly labelled Aadhaar numbers, OTPs, and assigned credentials before quota reservation, message storage, or AI forwarding. It also excludes matching prior messages from model context. This limited pattern check may miss other credentials or personal details. Users should anonymize their question before sending.
 - Select AI, email, identity, and payment vendors; verify their processing locations, retention, training use, deletion controls, and contractual terms. Production AI prompts remain blocked until `AI_PROVIDER_PRIVACY_REVIEWED=true` is set after review.
 - Confirm whether the deployed service is subject to additional intermediary or other record-preservation requirements; do not assume classification from the product name.
 - Replace dummy privacy and grievance contact details and publish a counsel-reviewed privacy notice that matches the selected provider settings.
