@@ -61,8 +61,8 @@ jobs:
           test -f artifacts/mockup-sandbox/dist/index.html
           test -f artifacts/adhikaar/dist/public/index.html
           test -f artifacts/api-server/dist/index.mjs
-      - name: Check legal answer and source integrity
-        run: node --test scripts/check-legal-integrity.test.mjs
+      - name: Check legal integrity and payment validation
+        run: node --test scripts/check-legal-integrity.test.mjs scripts/check-razorpay-billing.test.mjs
       - name: Smoke test production startup and migrations
         shell: bash
         env:

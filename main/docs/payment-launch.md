@@ -8,6 +8,8 @@
 - `POST /api/wallet/topup`, `/withdraw`, and `/pay-consultation` are intentionally unavailable. Plan upgrades must remain disabled until a verified checkout and webhook flow is shipped.
 - Lawyer plan tier does not affect directory ranking. Paid placement is not sold.
 
+The server-side plan mapping and signature validators are implemented and covered by release tests. Checkout initiation, webhook processing, billing-period reconciliation, and paid entitlement activation still require the remaining integration and merchant sandbox verification. No live checkout is enabled.
+
 ## Web subscriptions
 
 After prices are approved, create four monthly INR plans in Razorpay Subscriptions: citizen Pro/Max and lawyer Pro/Max. Razorpay plan IDs and their amount/currency must be mapped server-side to Adhikaar.AI's fixed entitlements; the client must never choose an amount or entitlement.
