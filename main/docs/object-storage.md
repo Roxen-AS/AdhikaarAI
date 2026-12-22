@@ -1,6 +1,26 @@
 # Object storage configuration
 
-Adhikaar.AI supports the existing Replit object-storage integration and an S3-compatible provider. The latter is suitable for Cloudflare R2, Amazon S3, or a compatible service.
+Adhikaar.AI supports the existing Replit object-storage integration and an S3-compatible provider. The latter supports Neon Object Storage, Cloudflare R2, Amazon S3, and compatible providers.
+
+## Neon Object Storage
+
+The linked Singapore Neon project has a private `adhikaar-assets` bucket declared in `neon.ts`. Run `neon config plan` to preview changes and `neon deploy` to reconcile only after reviewing the plan. Pull storage credentials into the ignored local environment with `neon env pull --service object-storage`. For production use a named branch credential scoped to `storage:read` and `storage:write`.
+
+Set the following on the API server using the values from Neon:
+
+```text
+OBJECT_STORAGE_PROVIDER=s3
+AWS_ENDPOINT_URL_S3=<branch storage HTTPS origin>
+AWS_REGION=ap-southeast-1
+AWS_ACCESS_KEY_ID=<storage credential access key>
+AWS_SECRET_ACCESS_KEY=<storage credential secret>
+PRIVATE_OBJECT_DIR=/adhikaar-assets/private
+PUBLIC_OBJECT_SEARCH_PATHS=/adhikaar-assets/public
+```
+
+The existing explicit S3 settings take precedence when `S3_ENDPOINT` is supplied. To use the existing Render Blueprint variables, map the four AWS values to `S3_ENDPOINT`, `S3_REGION`, `S3_ACCESS_KEY_ID`, and `S3_SECRET_ACCESS_KEY` respectively. Keep credentials server-only; Neon storage credentials apply to the branch and its descendants, and cannot be scoped to individual bucket prefixes. Restrict application routes to the authenticated owner as described below.
+
+Neon supports active object listing and bulk deletion. Account deletion verifies the current branch's upload prefix is empty. Branch snapshots, descendants and provider soft-deletion history may retain a copy; confirm the retention and recovery arrangements before publishing the final privacy notice. See [Neon storage authentication](https://neon.com/docs/storage/authentication) and [S3 compatibility](https://neon.com/docs/storage/s3-compatibility).
 
 ## S3-compatible provider
 
@@ -32,10 +52,10 @@ Omit `OBJECT_STORAGE_PROVIDER` or set it to `replit` to retain the existing Repl
 
 ## Provider setup still required
 
-With the staging R2 variables set in your local shell, run `node artifacts/api-server/check-r2-storage.mjs` from the app workspace. It writes, lists, reads, and bulk-deletes one synthetic object under the private uploads prefix, then verifies removal. If cleanup cannot be confirmed, it reports the generated key for follow-up. Run the account deletion test with a synthetic staging account separately.
+With the staging Neon or R2 variables set in your local shell, run `node artifacts/api-server/check-r2-storage.mjs` from the app workspace. It writes, lists, reads, and bulk-deletes one synthetic object under the private uploads prefix, then verifies removal. If cleanup cannot be confirmed, it reports the generated key for follow-up. Run the account deletion test with a synthetic staging account separately.
 
 Create the bucket and credentials in the storage provider dashboard, then add the secrets to the API host. The API token needs permission to list, read, write, and delete objects under `private/uploads/`. Scope those permissions to this bucket and prefix. Keep private lawyer documents and profile uploads out of public prefixes. Review quotas and billing limits before onboarding users.
 
-Account deletion removes objects under the user's private `uploads/<userId>/` prefix before deleting the account. On a Cloudflare R2 S3 endpoint, cleanup uses `ListObjectsV2` and `DeleteObjects`, and checks that the prefix is empty. Other S3-compatible endpoints need permission to list and delete object versions and delete markers, and the GCS path requests all object versions. Production account deletion fails closed if `PRIVATE_OBJECT_DIR` is missing or cleanup fails. Verify deletion with a synthetic account and an uploaded photo on the staging bucket. [R2 S3 API compatibility](https://developers.cloudflare.com/r2/api/s3/api/)
+Account deletion removes objects under the user's private `uploads/<userId>/` prefix before deleting the account. On Neon and Cloudflare R2 endpoints, cleanup uses `ListObjectsV2` and `DeleteObjects`, and checks that the prefix is empty. Versioned S3-compatible endpoints need permission to list and delete object versions and delete markers, and the GCS path requests all object versions. Production account deletion fails closed if `PRIVATE_OBJECT_DIR` is missing or cleanup fails. Verify deletion with a synthetic account and an uploaded photo on the staging bucket. [R2 S3 API compatibility](https://developers.cloudflare.com/r2/api/s3/api/)
 
 Application deletion does not override provider retention. For example, Cloud Storage soft delete can retain deleted objects for the bucket's configured period, and object holds or retention locks can prevent deletion. Confirm soft-delete, versioning, backup, object-lock, and retention settings with the selected provider, and disclose the actual deletion timeline before launch. Do not promise immediate physical erasure when provider policy delays it.

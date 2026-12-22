@@ -61,22 +61,22 @@ function getStorageProvider(): StorageProvider {
 }
 function getS3Client(): S3Client {
   if (s3Client) return s3Client;
-  const endpoint = process.env["S3_ENDPOINT"];
-  const accessKeyId = process.env["S3_ACCESS_KEY_ID"];
-  const secretAccessKey = process.env["S3_SECRET_ACCESS_KEY"];
+  const endpoint = process.env["S3_ENDPOINT"] ?? process.env["AWS_ENDPOINT_URL_S3"];
+  const accessKeyId = process.env["S3_ENDPOINT"] ? process.env["S3_ACCESS_KEY_ID"] : process.env["AWS_ACCESS_KEY_ID"];
+  const secretAccessKey = process.env["S3_ENDPOINT"] ? process.env["S3_SECRET_ACCESS_KEY"] : process.env["AWS_SECRET_ACCESS_KEY"];
   if (!endpoint || !accessKeyId || !secretAccessKey) {
-    throw new StorageConfigurationError("S3_ENDPOINT, S3_ACCESS_KEY_ID, and S3_SECRET_ACCESS_KEY are required when OBJECT_STORAGE_PROVIDER=s3.");
+    throw new StorageConfigurationError("S3 endpoint and access credentials are required when OBJECT_STORAGE_PROVIDER=s3.");
   }
   const endpointUrl = URL.parse(endpoint);
   if (!endpointUrl || !["http:", "https:"].includes(endpointUrl.protocol) || endpointUrl.username || endpointUrl.password) {
-    throw new StorageConfigurationError("S3_ENDPOINT must be a valid HTTP or HTTPS endpoint.");
+    throw new StorageConfigurationError("The S3 endpoint must be a valid HTTP or HTTPS endpoint.");
   }
   if (endpointUrl.protocol !== "https:" && process.env["NODE_ENV"] === "production") {
-    throw new StorageConfigurationError("S3_ENDPOINT must use HTTPS in production.");
+    throw new StorageConfigurationError("The S3 endpoint must use HTTPS in production.");
   }
   s3Client = new S3Client({
     endpoint: endpointUrl.toString().replace(/\/$/, ""),
-    region: process.env["S3_REGION"] ?? "auto",
+    region: (process.env["S3_ENDPOINT"] ? process.env["S3_REGION"] : process.env["AWS_REGION"]) ?? "auto",
     forcePathStyle: true,
     credentials: { accessKeyId, secretAccessKey },
   });
@@ -135,9 +135,11 @@ export class ObjectStorageService {
     const prefix = `${privatePrefix}/`;
     if (getStorageProvider() === "s3") {
       const client = getS3Client();
-      const endpoint = new URL(process.env["S3_ENDPOINT"]!);
-      if (endpoint.hostname.endsWith(".r2.cloudflarestorage.com")) {
-        await this.deleteR2Uploads(client, bucketName, prefix);
+      const endpoint = new URL((process.env["S3_ENDPOINT"] ?? process.env["AWS_ENDPOINT_URL_S3"])!);
+      // Neon stores branch history internally but does not expose S3 object versions.
+      if (endpoint.hostname.endsWith(".r2.cloudflarestorage.com") ||
+          /^br-[a-z0-9-]+\.storage\.c-\d+\.[a-z0-9-]+\.aws\.neon\.tech$/.test(endpoint.hostname)) {
+        await this.deleteCurrentUploads(client, bucketName, prefix);
         return;
       }
 
@@ -179,7 +181,7 @@ export class ObjectStorageService {
     for (const file of files) await file.delete({ ignoreNotFound: true });
   }
 
-  private async deleteR2Uploads(client: S3Client, bucketName: string, prefix: string): Promise<void> {
+  private async deleteCurrentUploads(client: S3Client, bucketName: string, prefix: string): Promise<void> {
     let previousBatch: string | undefined;
     for (;;) {
       // Restart listing after each deletion so we also verify the prefix is empty.
