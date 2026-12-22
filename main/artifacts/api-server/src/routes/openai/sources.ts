@@ -149,22 +149,37 @@ export async function retrieveLegalSources(query: string): Promise<RetrievedLega
       `with requested as (
          select title, section from jsonb_to_recordset($4::jsonb) as request(title text, section text)
        ),
+       search_terms as (
+         select websearch_to_tsquery('simple', $1) as exact_query,
+                websearch_to_tsquery('english', $1) as english_query
+       ),
        eligible_chunks as (
          select ls.id as source_id, lsc.id as chunk_id,
            exists (select 1 from requested
              where lower(ls.title) like '%' || lower(requested.title) || '%'
                and upper(lsc.section) = requested.section) as exact_section,
-           to_tsvector('simple', coalesce(lsc.heading, '') || ' ' || coalesce(lsc.section, '') || ' ' || lsc.content) as searchable
+           to_tsvector('simple', coalesce(lsc.heading, '') || ' ' || coalesce(lsc.section, '') || ' ' || lsc.content) as searchable,
+           to_tsvector('english', coalesce(lsc.heading, '') || ' ' || coalesce(lsc.section, '') || ' ' || lsc.content) as english_searchable
          from legal_source_chunks lsc
          join (select ls.id, ls.title ${reviewEligibility("$2", "$3")}) ls on ls.id = lsc.source_id
        ),
-       matched as (
+       exact_matches as (
          select
            source_id, chunk_id,
            case when exact_section then 1 else 0 end
-             + ts_rank(searchable, websearch_to_tsquery('simple', $1)) as relevance
-         from eligible_chunks
-         where exact_section or searchable @@ websearch_to_tsquery('simple', $1)
+             + ts_rank(searchable, exact_query) as relevance
+         from eligible_chunks cross join search_terms
+         where exact_section or (querytree(exact_query) not in ('', 'T')
+           and querytree(english_query) not in ('', 'T') and searchable @@ exact_query)
+       ),
+       matched as (
+         select source_id, chunk_id, relevance from exact_matches
+         union all
+         select source_id, chunk_id, ts_rank(english_searchable, english_query) as relevance
+         from eligible_chunks cross join search_terms
+         where not exists (select 1 from exact_matches)
+           and querytree(english_query) not in ('', 'T')
+           and english_searchable @@ english_query
        ),
        relevant_sources as (
          select source_id, max(relevance) as best_rank

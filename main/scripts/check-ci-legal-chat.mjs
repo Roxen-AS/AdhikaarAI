@@ -213,7 +213,20 @@ try {
     assert.ok(events[0].sources.some(source => source.id === act.id && source.section === "7"), query);
   }
   await usage(4);
-  console.log("Legal chat regression passed: blocked credentials, unmatched query, invalid citation, incomplete response, valid answer, authenticated fallback, source revision during generation, and explicit BSA/Consumer Protection Act retrieval.");
+  const { rows: [wordSource] } = await db.query(
+    "insert into legal_sources(title,citation,official_url,source_as_of,content_sha256) values ('Synthetic linguistic fixture','Synthetic citation','https://www.indiacode.nic.in/synthetic','Test version',$1) returning id",
+    [randomUUID()],
+  );
+  await db.query("insert into legal_source_chunks(source_id,ordinal,section,heading,content) values($1,0,'4','Fixture','complaint procedures what is the')", [wordSource.id]);
+  await approve("/legal-sources/" + wordSource.id);
+  const linguisticAnswer = await request(path, citizen.cookie, prompt("What is the complaint procedure?"));
+  assert.equal(linguisticAnswer.status, 200);
+  const linguisticEvents = (await linguisticAnswer.text()).split("\n").filter(line => line.startsWith("data: ")).map(line => JSON.parse(line.slice(6)));
+  assert.ok(linguisticEvents[0].sources.some(source => source.id === wordSource.id && source.section === "4"));
+  await json(path, 422, citizen.cookie, prompt("what is the"));
+  await json(path, 422, citizen.cookie, prompt("-unrelatedword"));
+  await usage(5);
+  console.log("Legal chat regression passed: blocked credentials, unmatched query, invalid citation, incomplete response, valid answer, authenticated fallback, source revision during generation, explicit BSA/Consumer Protection Act retrieval, and English question-word matching.");
 } finally {
   if (api && api.exitCode === null && api.signalCode === null) {
     api.kill();
