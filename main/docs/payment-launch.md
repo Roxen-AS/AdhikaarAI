@@ -8,7 +8,7 @@
 - `POST /api/wallet/topup`, `/withdraw`, and `/pay-consultation` are intentionally unavailable. Plan upgrades must remain disabled until a verified checkout and webhook flow is shipped.
 - Lawyer plan tier does not affect directory ranking. Paid placement is not sold.
 
-The server-side plan mapping and signature validators are implemented and covered by release tests. Checkout initiation, webhook reconciliation, billing-period verification, and paid entitlement activation still require the remaining integration and merchant sandbox verification. No live checkout is enabled.
+The server-side plan mapping, signature validators, and test-only paid billing period verification are implemented and covered by release tests. A migration adds durable account-to-subscription bindings with the agreed role, tier, price and test/live mode. Test subscriptions cannot activate paid access. Accounts with billing records require support review before deletion. Checkout initiation, the reconciliation worker, and paid entitlement activation still require integration and merchant sandbox verification. No live checkout is enabled.
 
 A disabled-by-default raw-body endpoint at `/api/billing/razorpay/webhook` accepts signed subscription events and stores only event type and subscription/payment identifiers in a durable deduplicated queue. Keep `RAZORPAY_WEBHOOK_ENABLED=false` until reconciliation is shipped. Configure a separate `RAZORPAY_WEBHOOK_SECRET` for the test merchant. Browser session and origin exemptions apply only to the signed callback endpoint.
 
@@ -28,6 +28,8 @@ Implementation and production checks must include:
 Razorpay requires a plan before creating a subscription. Plans are recurring templates with a period and amount, so create and verify the four plans in the Dashboard after pricing is approved. See [Razorpay Create Plan API](https://razorpay.com/docs/api/payments/subscriptions/create-plan/?preferred-country=IN).
 
 Before wiring checkout, run `node scripts/check-razorpay-plans.mjs` from the app workspace with `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` set locally to test-mode credentials. For each of `CITIZEN_PRO`, `CITIZEN_MAX`, `LAWYER_PRO`, and `LAWYER_MAX`, set `RAZORPAY_<TIER>_PLAN_ID` and `RAZORPAY_<TIER>_AMOUNT_PAISE`. The check fetches plan metadata and verifies the ID, INR amount, and monthly interval. It makes read-only requests. [Razorpay plan lookup](https://github.com/razorpay/markdown-docs/blob/master/api/payments/subscriptions-custom.md#fetch-a-plan-by-id)
+
+After creating a test subscription and completing its test payment, run `node scripts/check-razorpay-subscription.mjs citizen pro sub_...` with the same test credentials and approved plan mapping. This read-only check verifies the latest matching paid invoice, exact INR amount, captured payment, zero refund and current monthly billing dates. It checks the provider directly without updating user access. See [Razorpay subscription invoice API](https://github.com/razorpay/razorpay-node/blob/master/documents/subscription.md#fetch-all-invoices-for-a-subscription).
 
 ## Mobile store billing
 

@@ -43,6 +43,13 @@
       "when": 1797941303026,
       "tag": "0005_razorpay_webhook_events",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797941759604,
+      "tag": "0006_razorpay_subscriptions",
+      "breakpoints": true
     }
   ]
 }

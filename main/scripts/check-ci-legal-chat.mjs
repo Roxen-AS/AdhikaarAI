@@ -147,6 +147,19 @@ try {
   }
   const staff = await account("lawyer", true);
   const citizen = await account("citizen");
+  const billingFixture = await account("citizen");
+  await db.query("insert into razorpay_subscriptions(subscription_id,user_id,mode,role,tier,plan_id,amount_paise) values ($1,$2,'test','citizen','pro','plan_Fixture',10000)", ["sub_" + randomUUID().replaceAll("-", ""), billingFixture.id]);
+  const billingPlan = await json("/plans/me", 200, billingFixture.cookie);
+  assert.equal(billingPlan.currentPlan, "free");
+  assert.equal(billingPlan.upgradeAvailable, false);
+  await assert.rejects(db.query("delete from users where id=$1", [billingFixture.id]), error => ["23001", "23503"].includes(error.code) && error.constraint === "razorpay_subscriptions_user_id_users_id_fk");
+  const deletion = await fetch(base + "/auth/account", {
+    method: "DELETE", headers: { Origin: "https://pilot.invalid", "X-Forwarded-Proto": "https", Cookie: billingFixture.cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({ password, confirmation: "DELETE" }), signal: AbortSignal.timeout(10000),
+  });
+  assert.equal(deletion.status, 409);
+  assert.match((await deletion.json()).error, /payment records/);
+  console.log("Subscription binding regression passed: test-mode records grant no paid access and linked payment records require deletion review.");
   const marker = "syntheticfixture" + randomUUID().replaceAll("-", "");
   const source = (await db.query(
     "insert into legal_sources(title,citation,official_url,source_as_of,content_sha256) values ('Synthetic fixture','Synthetic citation','https://www.indiacode.nic.in/synthetic','Test version',$1) returning id",
