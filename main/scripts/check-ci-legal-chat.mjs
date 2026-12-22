@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:http";
@@ -25,6 +25,7 @@ let fallbackReply = "Unsupported fallback [9]";
 let fallbackCalls = 0;
 const [key, cert] = await Promise.all([readFile(process.argv[2]), readFile(process.argv[3])]);
 const fallbackKey = randomUUID();
+const webhookSecret = randomUUID();
 const fallbackProvider = createHttpsServer({ key, cert }, async (req, res) => {
   if (req.headers.authorization !== "Bearer " + fallbackKey) {
     res.writeHead(401).end();
@@ -70,6 +71,7 @@ try {
       ...process.env, PORT: String(port), NODE_ENV: "production",
       SESSION_SECRET: "synthetic-ci-legal-chat", RENDER_EXTERNAL_HOSTNAME: "pilot.invalid",
       AI_PROVIDER_PRIVACY_REVIEWED: "true", AI_FALLBACK_PRIVACY_REVIEWED: "true",
+      RAZORPAY_WEBHOOK_ENABLED: "true", RAZORPAY_WEBHOOK_SECRET: webhookSecret,
       AI_FALLBACK_BASE_URL: "https://127.0.0.1:" + fallbackProvider.address().port + "/v1",
       AI_FALLBACK_API_KEY: fallbackKey, AI_FALLBACK_MODEL: "synthetic-fallback",
       NODE_EXTRA_CA_CERTS: process.argv[3],
@@ -86,6 +88,28 @@ try {
     if (!ready) await delay(250);
   }
   assert.ok(ready, "Synthetic API did not become ready");
+  // The provider sends signed server-to-server requests without browser Origin headers.
+  const webhookPath = base + "/billing/razorpay/webhook";
+  const eventId = "evt_" + randomUUID().replaceAll("-", "");
+  const webhookBody = Buffer.from(JSON.stringify({
+    entity: "event", event: "subscription.charged",
+    payload: { subscription: { entity: { id: "sub_Fixture" } }, payment: { entity: { id: "pay_Fixture", email: "private@example.test" } } },
+  }));
+  const signature = createHmac("sha256", webhookSecret).update(webhookBody).digest("hex");
+  const webhook = (body, sig, id = eventId) => fetch(webhookPath, {
+    method: "POST", headers: { "Content-Type": "application/json", "X-Razorpay-Signature": sig, "X-Razorpay-Event-Id": id },
+    body, signal: AbortSignal.timeout(5000),
+  });
+  assert.equal((await webhook(webhookBody, "invalid")).status, 401);
+  assert.equal((await webhook(Buffer.concat([webhookBody, Buffer.from(" ")]), signature)).status, 401);
+  assert.equal((await webhook(webhookBody, signature, "")).status, 400);
+  const deliveries = await Promise.all([webhook(webhookBody, signature), webhook(webhookBody, signature)]);
+  assert.deepEqual(deliveries.map(response => response.status), [204, 204]);
+  const { rows: queued } = await db.query(
+    "select event_id,event_type,subscription_id,payment_id,processed_at from razorpay_webhook_events where event_id=$1", [eventId],
+  );
+  assert.deepEqual(queued, [{ event_id: eventId, event_type: "subscription.charged", subscription_id: "sub_Fixture", payment_id: "pay_Fixture", processed_at: null }]);
+  console.log("Razorpay webhook regression passed: exact signature, no browser origin, tamper rejection, and concurrent delivery deduplication.");
 
   const request = (path, cookie, body) => fetch(base + path, {
     method: body ? "POST" : "GET",

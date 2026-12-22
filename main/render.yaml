@@ -57,6 +57,10 @@ services:
         sync: false
       - key: VITE_LEGAL_PRIVACY_EMAIL
         sync: false
+      - key: RAZORPAY_WEBHOOK_ENABLED
+        value: "false"
+      - key: RAZORPAY_WEBHOOK_SECRET
+        sync: false
       - key: LAWYER_DIRECTORY_ENABLED
         value: "false"
       - key: AI_INTEGRATIONS_OPENAI_BASE_URL

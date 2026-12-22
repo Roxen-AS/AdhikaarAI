@@ -8,7 +8,9 @@
 - `POST /api/wallet/topup`, `/withdraw`, and `/pay-consultation` are intentionally unavailable. Plan upgrades must remain disabled until a verified checkout and webhook flow is shipped.
 - Lawyer plan tier does not affect directory ranking. Paid placement is not sold.
 
-The server-side plan mapping and signature validators are implemented and covered by release tests. Checkout initiation, webhook processing, billing-period reconciliation, and paid entitlement activation still require the remaining integration and merchant sandbox verification. No live checkout is enabled.
+The server-side plan mapping and signature validators are implemented and covered by release tests. Checkout initiation, webhook reconciliation, billing-period verification, and paid entitlement activation still require the remaining integration and merchant sandbox verification. No live checkout is enabled.
+
+A disabled-by-default raw-body endpoint at `/api/billing/razorpay/webhook` accepts signed subscription events and stores only event type and subscription/payment identifiers in a durable deduplicated queue. Keep `RAZORPAY_WEBHOOK_ENABLED=false` until reconciliation is shipped. Configure a separate `RAZORPAY_WEBHOOK_SECRET` for the test merchant. Browser session and origin exemptions apply only to the signed callback endpoint.
 
 ## Web subscriptions
 

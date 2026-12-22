@@ -19,6 +19,7 @@ import session from "express-session";
 import connectPgSimple from "connect-pg-simple";
 import { pool } from "@workspace/db";
 import router from "./routes";
+import razorpayWebhookRouter from "./routes/razorpay-webhook";
 import { logger } from "./lib/logger";
 
 pool.on("error", (error: NodeJS.ErrnoException) => {
@@ -86,6 +87,7 @@ app.use(
     },
   }),
 );
+app.use(razorpayWebhookRouter);
 app.use((req, res, next) => {
   const origin = req.get("Origin");
   if (origin && !allowedOrigins.has(origin)) {
