@@ -23,6 +23,8 @@ The API verifies the complete source text again before saving the answer and rec
 
 Only an account marked as platform staff, with the lawyer role and an approved lawyer profile, can activate material. Keep this account limited to a qualified reviewer. The role flags alone are not legal advice or proof of competence; the reviewer must compare the exact text to current authoritative material and record that process.
 
+Each question is limited to 8,000 characters. The API limits chat submissions to 20 attempts per account and 100 per IP per ten minutes, and conversation creation to 30 per account and 120 per IP per ten minutes. Rejected attempts do not consume the monthly successful-answer allowance.
+
 ## Launch limits
 
 After a qualified reviewer activates the BNS and BNSS sources in staging, use a synthetic account to send each suggested question from the chat homepage. Confirm that the returned source list includes the expected Act and section, then have the reviewer compare the answer with the cited passages. The four expected references are BNSS § 173 for FIR refusal, BNSS § 35 for arrest notice, BNSS § 482 for anticipatory bail, and BNS § 318 for cheating. An isolated engineering check with the bundled texts, synthetic approvals, and a mock model verified retrieval for all four. Live answer accuracy needs its own review.

@@ -7,6 +7,7 @@ import { sanitizeLegalAnswer } from "../../lib/legal-answer-integrity";
 import { containsExplicitChatSecret } from "../../lib/chat-privacy";
 import { reviewedModelBaseUrl } from "../../lib/ai-provider-url";
 import { releaseAiRequest, reserveAiRequest } from "../../plans";
+import { enforceRateLimits } from "../rate-limit";
 import {
   CreateOpenaiConversationBody,
   GetOpenaiConversationParams,
@@ -14,6 +15,7 @@ import {
   ListOpenaiMessagesParams,
   SendOpenaiMessageParams,
   SendOpenaiMessageBody,
+  MAX_LEGAL_QUESTION_CHARACTERS,
 } from "@workspace/api-zod";
 
 const router: IRouter = Router();
@@ -212,6 +214,10 @@ router.post("/openai/conversations", async (req, res): Promise<void> => {
     res.status(503).json({ error: unavailableReason });
     return;
   }
+  if (await enforceRateLimits(req, res, [
+    { scope: "ai:conversation:user", identifier: String(userId), maxAttempts: 30, windowSeconds: 600 },
+    { scope: "ai:conversation:ip", identifier: "", maxAttempts: 120, windowSeconds: 600 },
+  ])) return;
   const parsed = CreateOpenaiConversationBody.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.message });
@@ -318,6 +324,10 @@ router.post("/openai/conversations/:id/messages", async (req, res): Promise<void
     res.status(503).json({ error: unavailableReason });
     return;
   }
+  if (await enforceRateLimits(req, res, [
+    { scope: "ai:message:user", identifier: String(userId), maxAttempts: 20, windowSeconds: 600 },
+    { scope: "ai:message:ip", identifier: "", maxAttempts: 100, windowSeconds: 600 },
+  ])) return;
   const params = SendOpenaiMessageParams.safeParse(req.params);
   if (!params.success) {
     res.status(400).json({ error: params.error.message });
@@ -349,7 +359,11 @@ router.post("/openai/conversations/:id/messages", async (req, res): Promise<void
   // Plan and role are server-owned account permissions, never client-selectable.
   const mode = account.role === "lawyer" ? "lawyer" : "citizen";
   const language = body.data.language ?? conversation.language;
-  const userContent = body.data.content;
+  const userContent = body.data.content.trim();
+  if (!userContent || userContent.length > MAX_LEGAL_QUESTION_CHARACTERS) {
+    res.status(400).json({ error: "Enter a question of 1 to " + MAX_LEGAL_QUESTION_CHARACTERS + " characters. Your question was not saved or forwarded." });
+    return;
+  }
   if (containsExplicitChatSecret(userContent)) {
     res.status(400).json({
       error: "Remove identity numbers, passwords, OTPs and other credentials before sending. Your question was not saved or forwarded to the AI provider.",

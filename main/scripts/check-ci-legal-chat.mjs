@@ -226,7 +226,27 @@ try {
   await json(path, 422, citizen.cookie, prompt("what is the"));
   await json(path, 422, citizen.cookie, prompt("-unrelatedword"));
   await usage(5);
-  console.log("Legal chat regression passed: blocked credentials, unmatched query, invalid citation, incomplete response, valid answer, authenticated fallback, source revision during generation, explicit BSA/Consumer Protection Act retrieval, and English question-word matching.");
+  const callsBeforeAbuse = modelCalls;
+  const fallbackCallsBeforeAbuse = fallbackCalls;
+  await json(path, 400, citizen.cookie, prompt(" "));
+  await json(path, 400, citizen.cookie, prompt("x".repeat(8001)));
+  let attemptBlocked = false;
+  for (let attempt = 0; attempt < 25; attempt++) {
+    const response = await request(path, citizen.cookie, prompt("unlikelyunknown" + randomUUID().replaceAll("-", "")));
+    if (response.status === 429) {
+      assert.ok(Number(response.headers.get("retry-after")) > 0);
+      assert.match((await response.json()).error, /too many attempts/i);
+      attemptBlocked = true;
+      break;
+    }
+    assert.equal(response.status, 422);
+    await response.body?.cancel();
+  }
+  assert.ok(attemptBlocked, "Repeated unmatched questions must be rate limited");
+  assert.equal(modelCalls, callsBeforeAbuse);
+  assert.equal(fallbackCalls, fallbackCallsBeforeAbuse);
+  await usage(5);
+  console.log("Legal chat regression passed: blocked credentials, unmatched query, invalid citation, incomplete response, valid answer, authenticated fallback, source revision during generation, explicit BSA/Consumer Protection Act retrieval, English question-word matching, and bounded query attempts.");
 } finally {
   if (api && api.exitCode === null && api.signalCode === null) {
     api.kill();

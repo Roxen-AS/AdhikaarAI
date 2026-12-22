@@ -9,3 +9,4 @@ export {
   type SendOpenaiMessageBody as SendOpenaiMessageBodyType,
 } from "./generated/types";
 export * from "./legal-acceptance";
+export const MAX_LEGAL_QUESTION_CHARACTERS = 8000;

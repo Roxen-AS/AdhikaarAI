@@ -31,6 +31,7 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import { useAuth } from "@/contexts/AuthContext";
+import { MAX_LEGAL_QUESTION_CHARACTERS } from "@workspace/api-zod";
 
 import {
   useListOpenaiConversations,
@@ -323,6 +324,10 @@ export default function ChatPage() {
 
     setSourceMatchHint("");
     const userText = text.trim();
+    if (userText.length > MAX_LEGAL_QUESTION_CHARACTERS) {
+      toast({ title: "Question is too long", description: "Shorten your question to " + MAX_LEGAL_QUESTION_CHARACTERS.toLocaleString("en-IN") + " characters or fewer.", variant: "destructive" });
+      return;
+    }
     setInputValue("");
 
     const tempUserId = `temp-user-${Date.now()}`;
@@ -379,7 +384,7 @@ export default function ChatPage() {
 
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
-        if (response.status === 429) {
+        if (response.status === 429 && typeof errorData.used === "number" && typeof errorData.limit === "number") {
           setInputValue(userText);
           const used = Number(errorData.used ?? 0);
           const limit = Number(errorData.limit ?? 0);
@@ -482,7 +487,7 @@ export default function ChatPage() {
       }
       if (noSourceMatch) setSourceMatchHint(error.message);
       else toast({
-        title: request.signal.aborted ? "Answer stopped" : "Error",
+        title: request.signal.aborted ? "Answer stopped" : "Unable to send question",
         description: request.signal.aborted ? "Your question is back in the composer. Check the conversation before sending again."
           : error instanceof Error && ["ApiResponseError", "ApiStreamError", "ApiUnavailableError"].includes(error.name)
           ? error.message
