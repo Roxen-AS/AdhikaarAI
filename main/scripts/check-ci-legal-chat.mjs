@@ -130,9 +130,9 @@ try {
   )).rows[0];
   await db.query("insert into legal_source_chunks(source_id,ordinal,heading,content) values($1,0,'Fixture',$2)", [source.id, marker + " original evidence"]);
   const sourcePath = "/legal-sources/" + source.id;
-  const approve = async () => {
-    const detail = await json(sourcePath, 200, staff.cookie);
-    await json(sourcePath + "/review", 200, staff.cookie, {
+  const approve = async (reviewPath = sourcePath) => {
+    const detail = await json(reviewPath, 200, staff.cookie);
+    await json(reviewPath + "/review", 200, staff.cookie, {
       status: "active", confirmed: true, expectedDigest: detail.currentDigest,
       reviewNote: "Synthetic review compared the test fixture.",
     });
@@ -195,7 +195,25 @@ try {
   assert.equal(fallbackCalls, 3);
   const history = await json("/openai/conversations/" + conversation.id, 200, citizen.cookie);
   assert.ok(history.messages.find(message => message.role === "assistant").sources[0].reviewUnavailable);
-  console.log("Legal chat regression passed: blocked credentials, unmatched query, invalid citation, incomplete response, valid answer, authenticated fallback, and source revision during generation.");
+  beforeReply = undefined;
+  for (const [title, query, wrongYear] of [
+    ["The Bharatiya Sakshya Adhiniyam, 2023", "Explain section 7 of BSA", "Section 7 of BSA 2022"],
+    ["The Consumer Protection Act, 2019", "Section 7 of the Consumer Protection Act, 2019", "Section 7 of the Consumer Protection Act, 1986"],
+  ]) {
+    const { rows: [act] } = await db.query(
+      "insert into legal_sources(title,citation,official_url,source_as_of,content_sha256) values ($1,$1,'https://www.indiacode.nic.in/synthetic','Test version',$2) returning id",
+      [title, randomUUID()],
+    );
+    await db.query("insert into legal_source_chunks(source_id,ordinal,section,heading,content) values($1,0,'7','Fixture','Synthetic passage without the statute name')", [act.id]);
+    await approve("/legal-sources/" + act.id);
+    await json(path, 422, citizen.cookie, prompt(wrongYear));
+    const answer = await request(path, citizen.cookie, prompt(query));
+    assert.equal(answer.status, 200);
+    const events = (await answer.text()).split("\n").filter(line => line.startsWith("data: ")).map(line => JSON.parse(line.slice(6)));
+    assert.ok(events[0].sources.some(source => source.id === act.id && source.section === "7"), query);
+  }
+  await usage(4);
+  console.log("Legal chat regression passed: blocked credentials, unmatched query, invalid citation, incomplete response, valid answer, authenticated fallback, source revision during generation, and explicit BSA/Consumer Protection Act retrieval.");
 } finally {
   if (api && api.exitCode === null && api.signalCode === null) {
     api.kill();

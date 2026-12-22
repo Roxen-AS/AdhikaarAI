@@ -116,15 +116,24 @@ function legalSearchQuery(question: string): string {
 }
 
 function explicitStatuteSections(question: string): { title: string; section: string }[] {
-  const titles = {
+  const titles: Record<string, string> = {
     BNSS: "Bharatiya Nagarik Suraksha Sanhita",
+    "BHARATIYA NAGARIK SURAKSHA SANHITA": "Bharatiya Nagarik Suraksha Sanhita",
     BNS: "Bharatiya Nyaya Sanhita",
+    "BHARATIYA NYAYA SANHITA": "Bharatiya Nyaya Sanhita",
+    BSA: "Bharatiya Sakshya Adhiniyam",
+    "BHARATIYA SAKSHYA ADHINIYAM": "Bharatiya Sakshya Adhiniyam",
+    "CONSUMER PROTECTION ACT": "Consumer Protection Act, 2019",
+    "CPA 2019": "Consumer Protection Act, 2019",
   };
-  return [...question.matchAll(/\bsections?\s+(\d{1,3}[a-z]?)(?:\s*\(\w+\))*\s+(?:of\s+(?:the\s+)?)?(BNSS|BNS)\b/gi)]
-    .map(([, section, act]) => ({
-      title: titles[act.toUpperCase() as keyof typeof titles],
-      section: section.toUpperCase(),
-    }))
+  const matches = question.matchAll(/\bsections?\s+(\d{1,3}[a-z]?)(?:\s*\(\w+\))*\s+(?:of\s+(?:the\s+)?)?(BNSS|BNS|BSA|Bharatiya\s+Nagarik\s+Suraksha\s+Sanhita|Bharatiya\s+Nyaya\s+Sanhita|Bharatiya\s+Sakshya\s+Adhiniyam|Consumer\s+Protection\s+Act|CPA\s+2019)\b(?:\s*,?\s*(\d{4})\b)?/gi);
+  return [...matches]
+    .flatMap(([, section, act, year]) => {
+      const normalizedAct = act.toUpperCase().replace(/\s+/g, " ");
+      const title = titles[normalizedAct];
+      const expectedYear = title.includes("Consumer Protection Act") ? "2019" : "2023";
+      return year && year !== expectedYear ? [] : [{ title, section: section.toUpperCase() }];
+    })
     .slice(0, 5);
 }
 
