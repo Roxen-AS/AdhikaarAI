@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { reviewedModelBaseUrl } from "../artifacts/api-server/src/lib/ai-provider-url.ts";
 import { containsExplicitChatSecret } from "../artifacts/api-server/src/lib/chat-privacy.ts";
 import { sanitizeLegalAnswer } from "../artifacts/api-server/src/lib/legal-answer-integrity.ts";
 import { legalSourceNeedsReview, legalSourceReviewCutoff } from "../artifacts/api-server/src/lib/legal-source-freshness.ts";
@@ -56,4 +57,14 @@ test("legal chat blocks labelled credentials without rejecting ordinary legal qu
     "How do I report password theft?",
     "What is the appeal procedure for case 123456789012?",
   ]) assert.equal(containsExplicitChatSecret(content), false, content);
+});
+test("model endpoints require HTTPS in production and reject embedded credentials", () => {
+  assert.equal(reviewedModelBaseUrl("https://provider.example/v1", true), "https://provider.example/v1");
+  assert.equal(reviewedModelBaseUrl("http://127.0.0.1:8000/v1", false), "http://127.0.0.1:8000/v1");
+  for (const input of [
+    "http://provider.example/v1", "http://127.0.0.1:8000/v1",
+    "https://user:password@provider.example/v1", "https://provider.example/v1?key=test",
+    "https://provider.example/v1#fragment", "not a url", undefined,
+  ]) assert.equal(reviewedModelBaseUrl(input, true), null);
+  assert.equal(reviewedModelBaseUrl("http://provider.example/v1", false), null);
 });

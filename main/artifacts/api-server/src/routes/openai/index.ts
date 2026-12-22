@@ -5,6 +5,7 @@ import { currentReviewedSourceDigests, hasReviewedLegalMaterial, matchingReviewD
 import { legalSourceReviewCutoff } from "../../lib/legal-source-freshness";
 import { sanitizeLegalAnswer } from "../../lib/legal-answer-integrity";
 import { containsExplicitChatSecret } from "../../lib/chat-privacy";
+import { reviewedModelBaseUrl } from "../../lib/ai-provider-url";
 import { releaseAiRequest, reserveAiRequest } from "../../plans";
 import {
   CreateOpenaiConversationBody,
@@ -21,17 +22,10 @@ const MAX_HISTORY_CHARACTERS = 12_000;
 
 function fallbackProviderConfig() {
   if (process.env.AI_FALLBACK_PRIVACY_REVIEWED !== "true") return null;
-  const baseURL = process.env.AI_FALLBACK_BASE_URL?.trim();
+  const baseURL = reviewedModelBaseUrl(process.env.AI_FALLBACK_BASE_URL, process.env.NODE_ENV === "production");
   const apiKey = process.env.AI_FALLBACK_API_KEY?.trim();
   const model = process.env.AI_FALLBACK_MODEL?.trim();
   if (!baseURL || !apiKey || !model) return null;
-  try {
-    const url = new URL(baseURL);
-    if (url.username || url.password || url.search || url.hash) return null;
-    if (url.protocol !== "https:" && !(process.env.NODE_ENV !== "production" && url.protocol === "http:" && url.hostname === "127.0.0.1")) return null;
-  } catch {
-    return null;
-  }
   return { baseURL, apiKey, model };
 }
 const AI_PROVIDER_REVIEW_MESSAGE = "AI assistance is paused until the configured provider’s data use, retention, training controls, and processing region are reviewed. This message was not stored or sent to the AI provider.";
@@ -42,7 +36,7 @@ function aiProviderReviewRequired(): boolean {
 
 function aiUnavailableReason(): string | null {
   if (aiProviderReviewRequired()) return AI_PROVIDER_REVIEW_MESSAGE;
-  if (!process.env.AI_INTEGRATIONS_OPENAI_BASE_URL || !process.env.AI_INTEGRATIONS_OPENAI_API_KEY) {
+  if (!reviewedModelBaseUrl(process.env.AI_INTEGRATIONS_OPENAI_BASE_URL, process.env.NODE_ENV === "production") || !process.env.AI_INTEGRATIONS_OPENAI_API_KEY?.trim()) {
     return "AI assistance is temporarily unavailable. Your message was not stored or sent.";
   }
   return null;

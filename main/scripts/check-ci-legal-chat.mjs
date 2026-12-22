@@ -37,7 +37,7 @@ const fallbackProvider = createHttpsServer({ key, cert }, async (req, res) => {
     choices: [{ delta: { content: fallbackReply }, finish_reason: "stop" }],
   }) + "\n\ndata: [DONE]\n\n");
 });
-const provider = createServer(async (req, res) => {
+const provider = createHttpsServer({ key, cert }, async (req, res) => {
   try {
     for await (const _chunk of req) { /* Consume the synthetic request. */ }
     modelCalls++;
@@ -73,7 +73,7 @@ try {
       AI_FALLBACK_BASE_URL: "https://127.0.0.1:" + fallbackProvider.address().port + "/v1",
       AI_FALLBACK_API_KEY: fallbackKey, AI_FALLBACK_MODEL: "synthetic-fallback",
       NODE_EXTRA_CA_CERTS: process.argv[3],
-      AI_INTEGRATIONS_OPENAI_BASE_URL: "http://127.0.0.1:" + provider.address().port + "/v1",
+      AI_INTEGRATIONS_OPENAI_BASE_URL: "https://127.0.0.1:" + provider.address().port + "/v1",
       AI_INTEGRATIONS_OPENAI_API_KEY: "synthetic-local-only",
       SERVE_WEB_APP: "false", LOG_LEVEL: "error",
     },
