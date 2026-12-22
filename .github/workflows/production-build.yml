@@ -280,7 +280,7 @@ jobs:
   ios:
     needs: build
     runs-on: macos-26
-    timeout-minutes: 20
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: main/artifacts/adhikaar
@@ -320,7 +320,7 @@ jobs:
           test -f "$RUNNER_TEMP/adhikaar-ios/Build/Products/Debug-iphonesimulator/App.app/public/index.html"
       - name: Install and launch iOS app in simulator
         shell: bash
-        timeout-minutes: 10
+        timeout-minutes: 18
         run: |
           app="$RUNNER_TEMP/adhikaar-ios/Build/Products/Debug-iphonesimulator/App.app"
           device="$(xcrun simctl list devices available -j | node -e '
@@ -349,9 +349,16 @@ jobs:
           simctl 120 install "$device" "$app"
           bundle=com.roxenas.adhikaarai
           echo "Launching Adhikaar.AI"
-          # Cold simulator launches on shared macOS runners can exceed 45 seconds.
-          simctl 120 launch "$device" "$bundle" | tee "$RUNNER_TEMP/adhikaar-ios-launch.log"
-          grep -E "^com\.roxenas\.adhikaarai: [0-9]+$" "$RUNNER_TEMP/adhikaar-ios-launch.log"
+          # Shared macOS runners can stall during the first launch after boot.
+          # Give CoreSimulator time to settle, then retry once if it fails to launch.
+          launch_log="$RUNNER_TEMP/adhikaar-ios-launch.log"
+          if ! simctl 240 launch --terminate-running-process "$device" "$bundle" | tee "$launch_log"; then
+            echo "::warning::Initial iOS simulator launch failed; attempting one clean relaunch."
+            simctl 30 terminate "$device" "$bundle" || true
+            simctl 120 bootstatus "$device"
+            simctl 240 launch --terminate-running-process "$device" "$bundle" | tee "$launch_log"
+          fi
+          grep -E "^com\.roxenas\.adhikaarai: [0-9]+$" "$launch_log"
           sleep 3
           # A successful termination confirms the app stayed alive after launch.
           simctl 30 terminate "$device" "$bundle"
