@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import { db, razorpayCheckoutAttempts, razorpaySubscriptions, users } from "@workspace/db";
 import { matchesRazorpayPlan, readRazorpayPlans, type RazorpayPlan } from "./razorpay-billing";
 
@@ -38,7 +38,7 @@ export async function createSandboxCheckout(userId: number, tier: "pro" | "max" 
       return { status: "review_required" } as const;
     }
     const [previous] = await tx.select({ id: razorpaySubscriptions.subscriptionId }).from(razorpaySubscriptions)
-      .where(and(eq(razorpaySubscriptions.userId, userId), eq(razorpaySubscriptions.mode, "test"))).limit(1);
+      .where(and(eq(razorpaySubscriptions.userId, userId), eq(razorpaySubscriptions.mode, "test"), isNull(razorpaySubscriptions.cancelledAt))).limit(1);
     if (previous) return { status: "review_required" } as const;
     await tx.insert(razorpayCheckoutAttempts).values({ userId, attemptId, planId: plan.id, tier, amountPaise: plan.amountPaise, expiresAt });
     return { status: "reserved" } as const;
@@ -68,4 +68,57 @@ export async function createSandboxCheckout(userId: number, tier: "pro" | "max" 
     await tx.update(razorpayCheckoutAttempts).set({ checkoutUrl, subscriptionId }).where(eq(razorpayCheckoutAttempts.userId, userId));
   });
   return { status: "ready", checkoutUrl, subscriptionId } as const;
+}
+
+export async function sandboxCheckoutStatus(userId: number) {
+  const [attempt] = await db.select({
+    tier: razorpayCheckoutAttempts.tier,
+    amountPaise: razorpayCheckoutAttempts.amountPaise,
+    subscriptionId: razorpayCheckoutAttempts.subscriptionId,
+    expiresAt: razorpayCheckoutAttempts.expiresAt,
+    verifiedPeriodEnd: razorpaySubscriptions.verifiedPeriodEnd,
+    reconciledAt: razorpaySubscriptions.reconciledAt,
+  }).from(razorpayCheckoutAttempts).leftJoin(razorpaySubscriptions, and(
+    eq(razorpaySubscriptions.subscriptionId, razorpayCheckoutAttempts.subscriptionId),
+    eq(razorpaySubscriptions.userId, userId), eq(razorpaySubscriptions.mode, "test"),
+  )).where(eq(razorpayCheckoutAttempts.userId, userId));
+  return attempt ?? null;
+}
+
+/** Sandbox cancellation has no effect on actual paid access. Confirm remote terminal state before releasing the checkout slot. */
+export async function cancelSandboxCheckout(userId: number, subscriptionId: string, env: NodeJS.ProcessEnv, request: typeof fetch = fetch) {
+  if (!env.RAZORPAY_KEY_ID?.trim().startsWith("rzp_test_") || !env.RAZORPAY_KEY_SECRET?.trim() ||
+      !/^sub_[A-Za-z0-9]{1,96}$/.test(subscriptionId)) return "unavailable";
+  const [account] = await db.select({ admin: users.isPlatformAdmin }).from(users).where(eq(users.id, userId));
+  if (!account?.admin) return "forbidden";
+  const [binding] = await db.select().from(razorpaySubscriptions).where(and(
+    eq(razorpaySubscriptions.subscriptionId, subscriptionId), eq(razorpaySubscriptions.userId, userId), eq(razorpaySubscriptions.mode, "test"),
+  ));
+  if (!binding) return "not_found";
+  if (binding.cancelledAt) return "cancelled";
+  const headers = { Authorization: "Basic " + Buffer.from(env.RAZORPAY_KEY_ID.trim() + ":" + env.RAZORPAY_KEY_SECRET.trim()).toString("base64"), "Content-Type": "application/json" };
+  const url = "https://api.razorpay.com/v1/subscriptions/" + subscriptionId;
+  const valid = (value: unknown) => {
+    const item = value as { id?: unknown; entity?: unknown; plan_id?: unknown; status?: unknown } | null;
+    return item?.entity === "subscription" && item.id === subscriptionId && item.plan_id === binding.planId && typeof item.status === "string" ? item.status : null;
+  };
+  const response = await request(url, { headers, redirect: "error", signal: AbortSignal.timeout(15_000) });
+  if (!response.ok) return "review_required";
+  let status = valid(await response.json());
+  if (!status) return "review_required";
+  const terminal = ["cancelled", "completed", "expired"];
+  if (!terminal.includes(status)) {
+    const cancelled = await request(url + "/cancel", { method: "POST", headers, redirect: "error", signal: AbortSignal.timeout(20_000), body: JSON.stringify({ cancel_at_cycle_end: false }) });
+    if (!cancelled.ok) return "review_required";
+    status = valid(await cancelled.json());
+  }
+  if (!status || !terminal.includes(status)) return "review_required";
+  await db.transaction(async tx => {
+    await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for("update");
+    await tx.update(razorpaySubscriptions).set({ cancelledAt: sql`coalesce(${razorpaySubscriptions.cancelledAt}, clock_timestamp())` }).where(and(
+      eq(razorpaySubscriptions.subscriptionId, subscriptionId), eq(razorpaySubscriptions.userId, userId), eq(razorpaySubscriptions.mode, "test"),
+    ));
+    await tx.delete(razorpayCheckoutAttempts).where(and(eq(razorpayCheckoutAttempts.userId, userId), eq(razorpayCheckoutAttempts.subscriptionId, subscriptionId)));
+  });
+  return "cancelled";
 }

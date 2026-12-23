@@ -4,7 +4,7 @@ import { db, monthlyUsage, users } from "@workspace/db";
 import { activePlan, planEntitlements, publicPlans, type AccountRole } from "../plans";
 import { isLawyerDirectoryEnabled } from "../lib/lawyer-directory-gate";
 
-import { createSandboxCheckout, sandboxCheckoutPlans } from "../lib/razorpay-checkout";
+import { cancelSandboxCheckout, createSandboxCheckout, sandboxCheckoutPlans, sandboxCheckoutStatus } from "../lib/razorpay-checkout";
 import { enforceRateLimits } from "./rate-limit";
 
 const router: IRouter = Router();
@@ -32,6 +32,29 @@ router.post("/plans/sandbox-checkout", async (req, res): Promise<void> => {
   } catch (err) {
     req.log.error({ err }, "Sandbox checkout initiation failed");
     res.status(503).json({ error: "Sandbox checkout could not be confirmed. Contact support before retrying." });
+  }
+});
+
+router.post("/plans/sandbox-cancel", async (req, res): Promise<void> => {
+  const userId = req.session?.userId;
+  if (!userId) { res.status(401).json({ error: "Not authenticated" }); return; }
+  const origin = req.get("Origin");
+  if (!origin || origin === "https://localhost" || origin === "capacitor://localhost") {
+    res.status(403).json({ error: "Sandbox cancellation is available on the web only." }); return;
+  }
+  const { subscriptionId, confirm } = req.body ?? {};
+  if (typeof subscriptionId !== "string" || !/^sub_[A-Za-z0-9]{1,96}$/.test(subscriptionId) || confirm !== true) {
+    res.status(400).json({ error: "Confirm the test subscription to cancel." }); return;
+  }
+  try {
+    if (await enforceRateLimits(req, res, [{ scope: "billing:sandbox-cancel", identifier: String(userId), maxAttempts: 10, windowSeconds: 3600 }])) return;
+    const result = await cancelSandboxCheckout(userId, subscriptionId, process.env);
+    if (result === "cancelled") { res.json({ status: "cancelled" }); return; }
+    if (result === "forbidden" || result === "not_found") { res.status(403).json({ error: "Test subscription unavailable for this account." }); return; }
+    res.status(503).json({ error: "Cancellation could not be confirmed. Check Razorpay before retrying." });
+  } catch (err) {
+    req.log.error({ err }, "Sandbox cancellation failed");
+    res.status(503).json({ error: "Cancellation could not be confirmed. Check Razorpay before retrying." });
   }
 });
 
@@ -71,6 +94,7 @@ router.get("/plans/me", async (req, res): Promise<void> => {
       lawyersPerSearch: role === "citizen" ? entitlement.lawyersPerSearch : null,
       plans: publicPlans(role),
       lawyerDirectoryAvailable: isLawyerDirectoryEnabled(),
+      sandboxCheckout: user.isPlatformAdmin ? await sandboxCheckoutStatus(userId) : null,
       sandboxPlans: user.isPlatformAdmin ? (sandboxCheckoutPlans(process.env) ?? []).filter(plan => plan.role === role).map(({ tier, amountPaise }) => ({ tier, amountPaise })) : [],
       upgradeAvailable: false,
       upgradeMessage: "Paid checkout will open after payment verification and billing setup are complete.",

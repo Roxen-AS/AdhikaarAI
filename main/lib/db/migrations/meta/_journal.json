@@ -71,6 +71,13 @@
       "when": 1798046802963,
       "tag": "0009_add_ultra_subscription_tier",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798047287138,
+      "tag": "0010_razorpay_sandbox_cancellation",
+      "breakpoints": true
     }
   ]
 }

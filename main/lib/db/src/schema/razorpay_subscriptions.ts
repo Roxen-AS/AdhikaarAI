@@ -16,6 +16,7 @@ export const razorpaySubscriptions = pgTable("razorpay_subscriptions", {
   verifiedPaymentId: text("verified_payment_id"),
   verifiedPeriodStart: timestamp("verified_period_start", { withTimezone: true }),
   verifiedPeriodEnd: timestamp("verified_period_end", { withTimezone: true }),
+  cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
   reconciledAt: timestamp("reconciled_at", { withTimezone: true }),
   reconcileAfter: timestamp("reconcile_after", { withTimezone: true }).notNull().defaultNow(),
   reconcileToken: text("reconcile_token"),

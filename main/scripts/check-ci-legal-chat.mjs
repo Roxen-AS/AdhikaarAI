@@ -149,6 +149,9 @@ try {
   const citizen = await account("citizen");
   const disabledCheckout = await json("/plans/me", 200, staff.cookie);
   assert.deepEqual(disabledCheckout.sandboxPlans, []);
+  assert.equal(disabledCheckout.sandboxCheckout, null);
+  assert.equal((await json("/plans/me", 200, citizen.cookie)).sandboxCheckout, null);
+  await json("/plans/sandbox-cancel", 503, staff.cookie, { subscriptionId: "sub_Fixture", confirm: true });
   for (const account of [staff, citizen]) {
     const plans = await json("/plans/me", 200, account.cookie);
     assert.deepEqual(plans.plans.map(({ tier, amountPaise }) => [tier, amountPaise]), [["free", 0], ["pro", 49900], ["max", 79900], ["ultra", 99900]]);

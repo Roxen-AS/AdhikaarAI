@@ -14,6 +14,7 @@ interface PlanData {
   lawyersPerSearch: number | null;
   plans: Array<{ tier: PlanTier; monthlyAiRequests: number; lawyersPerSearch: number; amountPaise: number }>;
   lawyerDirectoryAvailable?: boolean;
+  sandboxCheckout?: { tier: string; amountPaise: number; subscriptionId: string | null; expiresAt: string; verifiedPeriodEnd: string | null; reconciledAt: string | null } | null;
   sandboxPlans?: Array<{ tier: "pro" | "max" | "ultra"; amountPaise: number }>;
   upgradeAvailable: boolean;
   upgradeMessage: string;
@@ -48,9 +49,21 @@ export default function PlansPage() {
       return result.checkoutUrl as string;
     },
     onMutate: () => setCheckoutUrl(null),
-    onSuccess: setCheckoutUrl,
+    onSuccess: (url) => { setCheckoutUrl(url); void plans.refetch(); },
   });
   const sandboxPlans = Capacitor.isNativePlatform() ? [] : data?.sandboxPlans ?? [];
+  const sandboxCheckout = Capacitor.isNativePlatform() ? null : data?.sandboxCheckout;
+  const cancelSandbox = useMutation({
+    mutationFn: async (subscriptionId: string) => {
+      const response = await fetch("/api/plans/sandbox-cancel", {
+        method: "POST", credentials: "include", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ subscriptionId, confirm: true }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Cancellation could not be confirmed.");
+    },
+    onSuccess: () => { setCheckoutUrl(null); sandbox.reset(); void plans.refetch(); },
+  });
 
   const isLawyer = (data?.role ?? user?.role) === "lawyer";
   const usagePercent = data
@@ -131,17 +144,32 @@ export default function PlansPage() {
                   );
                 })}
               </section>
-              {sandboxPlans.length > 0 && (
+              {(sandboxPlans.length > 0 || sandboxCheckout) && (
                 <section className="rounded-2xl border border-border bg-card p-5 space-y-3">
                   <h2 className="font-semibold">Staff payment testing</h2>
                   <p className="text-sm text-muted-foreground">Test-mode Razorpay checkout. No real money is charged and your app plan stays unchanged. Each test subscription has up to 12 monthly billing cycles.</p>
                   <div className="flex flex-wrap gap-2">
                     {sandboxPlans.map(plan => (
-                      <Button key={plan.tier} variant="outline" disabled={sandbox.isPending} onClick={() => sandbox.mutate(plan)}>
+                      <Button key={plan.tier} variant="outline" disabled={sandbox.isPending || cancelSandbox.isPending || Boolean(sandboxCheckout && (sandboxCheckout.tier !== plan.tier || !sandboxCheckout.subscriptionId))} onClick={() => sandbox.mutate(plan)}>
                         Test {plan.tier.toUpperCase()} · ₹{(plan.amountPaise / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 })}/month
                       </Button>
                     ))}
                   </div>
+                  {sandboxCheckout && (
+                    <div className="space-y-2 text-sm">
+                      <p>Test plan: {sandboxCheckout.tier.toUpperCase()} · ₹{(sandboxCheckout.amountPaise / 100).toLocaleString("en-IN")}/month</p>
+                      <p className="text-muted-foreground">{sandboxCheckout.verifiedPeriodEnd && new Date(sandboxCheckout.verifiedPeriodEnd) > new Date() ? `Verified test payment through ${new Date(sandboxCheckout.verifiedPeriodEnd).toLocaleDateString("en-IN")}.` : sandboxCheckout.subscriptionId ? "Awaiting verified test payment." : "Checkout requires staff review."}</p>
+                      <div className="flex flex-wrap gap-2">
+                        <Button variant="outline" size="sm" onClick={() => void plans.refetch()} disabled={plans.isFetching}>Refresh status</Button>
+                        {sandboxCheckout.subscriptionId && <Button variant="outline" size="sm" disabled={cancelSandbox.isPending || sandbox.isPending} onClick={() => {
+                          if (window.confirm("Cancel this Razorpay test subscription?")) cancelSandbox.mutate(sandboxCheckout.subscriptionId!);
+                        }}>Cancel test subscription</Button>}
+                      </div>
+                      {cancelSandbox.isError && <p role="alert" className="text-destructive">{cancelSandbox.error.message}</p>}
+
+                    </div>
+                  )}
+                  {cancelSandbox.isSuccess && <p role="status" className="text-sm text-primary">Test subscription cancelled.</p>}
                   {sandbox.isPending && <p role="status" className="text-sm text-muted-foreground">Preparing test checkout…</p>}
                   {sandbox.isError && <p role="alert" className="text-sm text-destructive">{sandbox.error.message}</p>}
                   {checkoutUrl && <a href={checkoutUrl} target="_blank" rel="noopener noreferrer" className="inline-flex text-sm font-medium text-primary underline">Open Razorpay test checkout</a>}

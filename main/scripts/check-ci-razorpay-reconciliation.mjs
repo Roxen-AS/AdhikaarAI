@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { createSandboxCheckout } from "../artifacts/api-server/src/lib/razorpay-checkout.ts";
+import { cancelSandboxCheckout, createSandboxCheckout, sandboxCheckoutStatus } from "../artifacts/api-server/src/lib/razorpay-checkout.ts";
 import { reconcileNextRazorpaySubscription } from "../artifacts/api-server/src/lib/razorpay-reconciliation.ts";
 import { pool } from "../lib/db/src/index.ts";
 
@@ -122,6 +122,38 @@ try {
   assert.equal(posts, 1);
   const { rows: [bound] } = await pool.query("select s.user_id,s.mode,u.subscription_plan from razorpay_subscriptions s join users u on s.user_id=u.id where s.subscription_id=$1", [result.subscriptionId]);
   assert.deepEqual(bound, { user_id: checkoutUserId, mode: "test", subscription_plan: "free" });
+  assert.equal((await sandboxCheckoutStatus(checkoutUserId)).subscriptionId, result.subscriptionId);
+  let cancelPosts = 0;
+  let providerStatus = "created";
+  const cancelFetch = async (target, options) => {
+    const path = new URL(target).pathname;
+    if (path.endsWith("/cancel")) {
+      cancelPosts++;
+      assert.equal(JSON.parse(options.body).cancel_at_cycle_end, false);
+      providerStatus = "cancelled";
+      // Simulate a lost response after Razorpay cancelled the subscription.
+      throw new Error("Synthetic cancellation response lost");
+    }
+    assert.equal(path, "/v1/subscriptions/" + result.subscriptionId);
+    return Response.json({ id: result.subscriptionId, entity: "subscription", plan_id: "plan_checkout0", status: providerStatus });
+  };
+  assert.equal(await cancelSandboxCheckout(userId, result.subscriptionId, checkoutEnv, cancelFetch), "forbidden");
+  assert.equal(await cancelSandboxCheckout(checkoutUserId, result.subscriptionId, { ...checkoutEnv, RAZORPAY_KEY_ID: "rzp_live_fixture" }, cancelFetch), "unavailable");
+  await assert.rejects(cancelSandboxCheckout(checkoutUserId, result.subscriptionId, checkoutEnv, cancelFetch), /response lost/);
+  assert.ok(await sandboxCheckoutStatus(checkoutUserId));
+  assert.equal(await cancelSandboxCheckout(checkoutUserId, result.subscriptionId, checkoutEnv, cancelFetch), "cancelled");
+  assert.equal(await sandboxCheckoutStatus(checkoutUserId), null);
+  assert.equal(await cancelSandboxCheckout(checkoutUserId, result.subscriptionId, checkoutEnv, cancelFetch), "cancelled");
+  assert.equal(cancelPosts, 1);
+  const { rows: [closed] } = await pool.query("select cancelled_at from razorpay_subscriptions where subscription_id=$1", [result.subscriptionId]);
+  assert.ok(closed.cancelled_at);
+  const newCheckout = await createSandboxCheckout(checkoutUserId, "pro", amount, checkoutEnv, async (target, options) => {
+    if (options.method !== "POST") return checkoutFetch(target, options);
+    const body = JSON.parse(options.body);
+    return Response.json({ id: "sub_next" + suffix, entity: "subscription", plan_id: body.plan_id, status: "created", quantity: 1, total_count: 12, notes: body.notes, short_url: "https://rzp.io/rzp/fixture2" });
+  });
+  assert.equal(newCheckout.status, "ready");
+  console.log("Sandbox cancellation passed: account ownership, test keys, retry after lost response, durable cancellation and a new test checkout.");
   const { rows: [failedUser] } = await pool.query("insert into users(email,name,role,password_hash,is_platform_admin) values ($1,'Failure fixture','citizen','fixture',true) returning id", [suffix + "@failure.example.test"]);
   failedUserId = failedUser.id;
   let failedPosts = 0;
