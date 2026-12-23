@@ -57,6 +57,8 @@ services:
         sync: false
       - key: VITE_LEGAL_PRIVACY_EMAIL
         sync: false
+      - key: RAZORPAY_RECONCILIATION_ENABLED
+        value: "false"
       - key: RAZORPAY_WEBHOOK_ENABLED
         value: "false"
       - key: RAZORPAY_WEBHOOK_SECRET

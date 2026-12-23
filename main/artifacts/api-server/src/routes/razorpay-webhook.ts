@@ -1,5 +1,6 @@
 import { Router, raw, type IRouter } from "express";
-import { db, razorpayWebhookEvents } from "@workspace/db";
+import { db, razorpaySubscriptions, razorpayWebhookEvents } from "@workspace/db";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import { verifyRazorpayWebhook } from "../lib/razorpay-billing";
 
 const razorpayWebhookPath = "/api/billing/razorpay/webhook";
@@ -63,12 +64,24 @@ router.post(razorpayWebhookPath, raw({ type: "application/json", limit: "128kb",
 
   // Save only the identifiers needed for reconciliation. Never persist the payment payload.
   // The primary key makes repeated deliveries safe, including concurrent deliveries.
-  await db.insert(razorpayWebhookEvents).values({
-    eventId,
-    eventType: envelope.event,
-    subscriptionId,
-    paymentId: paymentId ?? null,
-  }).onConflictDoNothing();
+  await db.transaction(async tx => {
+    // Lock the binding before inserting the event so reconciliation cannot miss a wake-up.
+    await tx.select({ id: razorpaySubscriptions.subscriptionId }).from(razorpaySubscriptions)
+      .where(eq(razorpaySubscriptions.subscriptionId, subscriptionId)).for("update");
+    const [inserted] = await tx.insert(razorpayWebhookEvents).values({
+      eventId,
+      eventType: envelope.event as string,
+      subscriptionId,
+      paymentId: paymentId ?? null,
+    }).onConflictDoNothing().returning({ id: razorpayWebhookEvents.eventId });
+    if (inserted) {
+      // Wake a scheduled lookup without interrupting an existing worker lease.
+      await tx.update(razorpaySubscriptions).set({ reconcileAfter: sql`clock_timestamp()` }).where(and(
+        eq(razorpaySubscriptions.subscriptionId, subscriptionId), eq(razorpaySubscriptions.mode, "test"),
+        isNull(razorpaySubscriptions.reconcileToken),
+      ));
+    }
+  });
   res.sendStatus(204);
 });
 

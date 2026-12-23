@@ -3,14 +3,14 @@
 ## Current state
 
 - Razorpay is the selected gateway for web checkout.
-- In the local web development preview, the wallet retains the operator-provided manual Razorpay link. Production web and native builds show that payments are unavailable. The preview does not reconcile payments or activate paid features.
+- In the local web development preview, the wallet retains the operator-provided [manual Razorpay link](https://razorpay.me/@akashks12). Production web and native builds show that payments are unavailable. The preview does not reconcile payments or activate paid features.
 - Monthly prices have not been set, and no Razorpay account credentials or plan IDs are configured.
 - `POST /api/wallet/topup`, `/withdraw`, and `/pay-consultation` are intentionally unavailable. Plan upgrades must remain disabled until a verified checkout and webhook flow is shipped.
 - Lawyer plan tier does not affect directory ranking. Paid placement is not sold.
 
-The server-side plan mapping, signature validators, and test-only paid billing period verification are implemented and covered by release tests. A migration adds durable account-to-subscription bindings with the agreed role, tier, price and test/live mode. Test subscriptions cannot activate paid access. Accounts with billing records require support review before deletion. Checkout initiation, the reconciliation worker, and paid entitlement activation still require integration and merchant sandbox verification. No live checkout is enabled.
+The server-side plan mapping, signature validators, and test-only paid billing period verification are implemented and covered by release tests. A migration adds durable account-to-subscription bindings with the agreed role, tier, price and test/live mode. Test subscriptions cannot activate paid access. Accounts with billing records require support review before deletion. The sandbox reconciliation worker periodically reads provider records, stores verified period evidence and retries provider failures using a fenced database lease. Refunded or expired periods are cleared on a successful refresh. Checkout initiation and live paid entitlement activation still require integration and merchant sandbox verification. No live checkout is enabled.
 
-A disabled-by-default raw-body endpoint at `/api/billing/razorpay/webhook` accepts signed subscription events and stores only event type and subscription/payment identifiers in a durable deduplicated queue. Keep `RAZORPAY_WEBHOOK_ENABLED=false` until reconciliation is shipped. Configure a separate `RAZORPAY_WEBHOOK_SECRET` for the test merchant. Browser session and origin exemptions apply only to the signed callback endpoint.
+A disabled-by-default raw-body endpoint at `/api/billing/razorpay/webhook` accepts signed subscription events and stores only event type and subscription/payment identifiers in a durable deduplicated queue. Keep `RAZORPAY_WEBHOOK_ENABLED=false` and `RAZORPAY_RECONCILIATION_ENABLED=false` until the merchant test environment is configured. Configure a separate `RAZORPAY_WEBHOOK_SECRET` for the test merchant. Browser session and origin exemptions apply only to the signed callback endpoint.
 
 ## Web subscriptions
 

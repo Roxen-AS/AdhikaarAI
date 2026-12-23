@@ -148,7 +148,13 @@ try {
   const staff = await account("lawyer", true);
   const citizen = await account("citizen");
   const billingFixture = await account("citizen");
-  await db.query("insert into razorpay_subscriptions(subscription_id,user_id,mode,role,tier,plan_id,amount_paise) values ($1,$2,'test','citizen','pro','plan_Fixture',10000)", ["sub_" + randomUUID().replaceAll("-", ""), billingFixture.id]);
+  const billingSubscriptionId = "sub_" + randomUUID().replaceAll("-", "");
+  await db.query("insert into razorpay_subscriptions(subscription_id,user_id,mode,role,tier,plan_id,amount_paise,reconcile_after) values ($1,$2,'test','citizen','pro','plan_Fixture',10000,now()+interval '1 day')", [billingSubscriptionId, billingFixture.id]);
+  const wakeBody = Buffer.from(JSON.stringify({ entity: "event", event: "subscription.charged", payload: { subscription: { entity: { id: billingSubscriptionId } } } }));
+  const wakeSig = createHmac("sha256", webhookSecret).update(wakeBody).digest("hex");
+  assert.equal((await webhook(wakeBody, wakeSig, "evt_" + randomUUID().replaceAll("-", ""))).status, 204);
+  const { rows: [scheduled] } = await db.query("select reconcile_after<=clock_timestamp() as due from razorpay_subscriptions where subscription_id=$1", [billingSubscriptionId]);
+  assert.equal(scheduled.due, true);
   const billingPlan = await json("/plans/me", 200, billingFixture.cookie);
   assert.equal(billingPlan.currentPlan, "free");
   assert.equal(billingPlan.upgradeAvailable, false);

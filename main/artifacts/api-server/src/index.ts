@@ -1,4 +1,5 @@
 import app from "./app";
+import { startRazorpayReconciliation } from "./lib/razorpay-reconciliation";
 import { logger } from "./lib/logger";
 import { startDatabaseMaintenance } from "./lib/database-maintenance";
 
@@ -24,4 +25,5 @@ app.listen(port, (err) => {
 
   logger.info({ port }, "Server listening");
   startDatabaseMaintenance();
+  startRazorpayReconciliation();
 });

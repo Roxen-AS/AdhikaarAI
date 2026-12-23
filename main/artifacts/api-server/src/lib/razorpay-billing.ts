@@ -121,9 +121,11 @@ export async function fetchRazorpayPaidPeriod(
     throw new Error("Invalid subscription or plan identifier.");
   }
   const headers = { Authorization: "Basic " + Buffer.from(key + ":" + secret).toString("base64") };
+  const deadline = AbortSignal.timeout(60_000);
   async function get(path: string): Promise<unknown> {
+    deadline.throwIfAborted();
     const response = await request("https://api.razorpay.com/v1/" + path, {
-      headers, method: "GET", redirect: "error", signal: AbortSignal.timeout(15_000),
+      headers, method: "GET", redirect: "error", signal: AbortSignal.any([deadline, AbortSignal.timeout(15_000)]),
     });
     if (!response.ok) {
       await response.body?.cancel();

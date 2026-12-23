@@ -184,6 +184,7 @@ jobs:
             -subj /CN=127.0.0.1 -addext subjectAltName=IP:127.0.0.1 \
             -keyout "$RUNNER_TEMP/pilot-key.pem" -out "$RUNNER_TEMP/pilot-cert.pem"
           BASE_URL="$base" node scripts/check-ci-enrollment-approval.mjs
+          pnpm --filter @workspace/scripts exec tsx ../scripts/check-ci-razorpay-reconciliation.mjs
           node scripts/check-ci-legal-chat.mjs "$RUNNER_TEMP/pilot-key.pem" "$RUNNER_TEMP/pilot-cert.pem"
           BASE_URL="$base" node scripts/check-ci-mobile-sessions.mjs \
             "$RUNNER_TEMP/pilot-key.pem" "$RUNNER_TEMP/pilot-cert.pem"
