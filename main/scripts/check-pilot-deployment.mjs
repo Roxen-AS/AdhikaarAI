@@ -242,10 +242,10 @@ async function verifyPilot() {
       const expectedFreeLimit = testRole === "citizen" ? 10 : 20;
       assert.equal(plan.monthlyAiRequests.limit, expectedFreeLimit, "Free AI limit matches the account role");
       assert.equal(plan.lawyersPerSearch, testRole === "citizen" ? 3 : null, "Free directory access matches the account role");
-      assert.deepEqual(plan.plans.map(({ tier }) => tier).sort(), ["free", "max", "pro"]);
+      assert.deepEqual(plan.plans.map(({ tier, amountPaise }) => [tier, amountPaise]), [["free", 0], ["pro", 49900], ["max", 79900], ["ultra", 99900]]);
       for (const tier of plan.plans) {
-        assert.deepEqual(Object.keys(tier).sort(), ["lawyersPerSearch", "monthlyAiRequests", "tier"],
-          "Pilot plans only advertise entitlements while prices are unset");
+        assert.deepEqual(Object.keys(tier).sort(), ["amountPaise", "lawyersPerSearch", "monthlyAiRequests", "tier"],
+          "Pilot plans advertise the approved price and entitlements");
       }
       const verification = await authenticatedRequest("/api/verification/status", { headers: { Cookie: cookie } });
       assert.equal(verification.status, 200, "Account can load verification status");
