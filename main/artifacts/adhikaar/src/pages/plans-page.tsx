@@ -6,15 +6,15 @@ import { ArrowLeft, Crown, Loader2, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/contexts/AuthContext";
 
-type PlanTier = "free" | "pro" | "max";
+type PlanTier = "free" | "pro" | "max" | "ultra";
 interface PlanData {
   role: "citizen" | "lawyer";
   currentPlan: PlanTier;
   monthlyAiRequests: { used: number; limit: number; remaining: number; resetsAt: string };
   lawyersPerSearch: number | null;
-  plans: Array<{ tier: PlanTier; monthlyAiRequests: number; lawyersPerSearch: number }>;
+  plans: Array<{ tier: PlanTier; monthlyAiRequests: number; lawyersPerSearch: number; amountPaise: number }>;
   lawyerDirectoryAvailable?: boolean;
-  sandboxPlans?: Array<{ tier: "pro" | "max"; amountPaise: number }>;
+  sandboxPlans?: Array<{ tier: "pro" | "max" | "ultra"; amountPaise: number }>;
   upgradeAvailable: boolean;
   upgradeMessage: string;
 }
@@ -37,7 +37,7 @@ export default function PlansPage() {
   const data = plans.data;
   const [checkoutUrl, setCheckoutUrl] = useState<string | null>(null);
   const sandbox = useMutation({
-    mutationFn: async (plan: { tier: "pro" | "max"; amountPaise: number }) => {
+    mutationFn: async (plan: { tier: "pro" | "max" | "ultra"; amountPaise: number }) => {
       const response = await fetch("/api/plans/sandbox-checkout", {
         method: "POST", credentials: "include", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ tier: plan.tier, expectedAmountPaise: plan.amountPaise, confirm: true }),
@@ -103,7 +103,7 @@ export default function PlansPage() {
                   Lawyer discovery is currently unavailable. {isLawyer ? "The ranking policy applies when the directory opens." : "The search limits below apply when the directory opens."}
                 </p>
               )}
-              <section className="grid gap-4 md:grid-cols-3">
+              <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                 {data.plans.map((plan) => {
                   const current = plan.tier === data.currentPlan;
                   return (
@@ -112,6 +112,7 @@ export default function PlansPage() {
                         <h2 className="text-lg font-semibold capitalize">{plan.tier}</h2>
                         {current && <span className="rounded-full bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary">Current</span>}
                       </div>
+                      <p className="text-xl font-bold text-primary mb-2">₹{(plan.amountPaise / 100).toLocaleString("en-IN")}<span className="text-xs text-muted-foreground font-normal"> / month</span></p>
                       <p className="text-sm font-medium">{plan.monthlyAiRequests} AI requests / month</p>
                       <ul className="mt-4 flex-1 space-y-3 text-sm text-muted-foreground">
                         {isLawyer ? (

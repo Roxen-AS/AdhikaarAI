@@ -30,7 +30,7 @@ async function checkPlans() {
     }
     console.log(tier + ": monthly INR plan matched.");
   }
-  console.log("All four Razorpay test plans matched.");
+  console.log("All six Razorpay test plans matched.");
 }
 
 try {

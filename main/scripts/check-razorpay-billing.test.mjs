@@ -3,14 +3,15 @@ import { createHmac } from "node:crypto";
 import test from "node:test";
 import { readRazorpayPlans, matchesRazorpayPlan, verifyRazorpayCheckout, verifyRazorpayWebhook, verifiedRazorpayPaidPeriod, fetchRazorpayPaidPeriod } from "../artifacts/api-server/src/lib/razorpay-billing.ts";
 
-const config = Object.fromEntries(["CITIZEN_PRO", "CITIZEN_MAX", "LAWYER_PRO", "LAWYER_MAX"].flatMap((tier, i) => [
+const config = Object.fromEntries(["CITIZEN_PRO", "CITIZEN_MAX", "CITIZEN_ULTRA", "LAWYER_PRO", "LAWYER_MAX", "LAWYER_ULTRA"].flatMap((tier, i) => [
   ["RAZORPAY_" + tier + "_PLAN_ID", "plan_Fixture" + i],
-  ["RAZORPAY_" + tier + "_AMOUNT_PAISE", String(10000 * (i + 1))],
+  ["RAZORPAY_" + tier + "_AMOUNT_PAISE", String([49900, 79900, 99900][i % 3])],
 ]));
 
-test("four distinct monthly INR plan definitions are required", () => {
+test("six distinct monthly INR plan definitions are required", () => {
   const plans = readRazorpayPlans(config);
-  assert.deepEqual(plans.map(({ role, tier }) => role + "/" + tier), ["citizen/pro", "citizen/max", "lawyer/pro", "lawyer/max"]);
+  assert.deepEqual(plans.map(({ role, tier }) => role + "/" + tier), ["citizen/pro", "citizen/max", "citizen/ultra", "lawyer/pro", "lawyer/max", "lawyer/ultra"]);
+  assert.deepEqual(plans.map(plan => plan.amountPaise), [49900, 79900, 99900, 49900, 79900, 99900]);
   assert.throws(() => readRazorpayPlans({}));
   assert.throws(() => readRazorpayPlans({ ...config, RAZORPAY_CITIZEN_PRO_AMOUNT_PAISE: "0" }));
   assert.throws(() => readRazorpayPlans({ ...config, RAZORPAY_CITIZEN_PRO_AMOUNT_PAISE: "1.2" }));

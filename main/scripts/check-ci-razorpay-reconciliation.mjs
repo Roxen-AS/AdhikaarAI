@@ -14,7 +14,7 @@ const invoiceId = "inv_" + suffix;
 const paymentId = "pay_" + suffix;
 const planId = "plan_" + suffix;
 const eventId = "event_" + suffix;
-const amount = 10000;
+const amount = 49900;
 const start = Math.floor(Date.now() / 1000) - 86400;
 const end = start + 30 * 86400;
 let calls = 0;
@@ -87,9 +87,9 @@ try {
   const { rows: [checkoutUser] } = await pool.query("insert into users(email,name,role,password_hash,is_platform_admin) values ($1,'Checkout fixture','citizen','fixture',true) returning id", [suffix + "@checkout.example.test"]);
   checkoutUserId = checkoutUser.id;
   const checkoutEnv = { ...env, RAZORPAY_SANDBOX_CHECKOUT_ENABLED: "true", RAZORPAY_WEBHOOK_ENABLED: "true", RAZORPAY_WEBHOOK_SECRET: "fixture-signature" };
-  for (const [i, tier] of ["CITIZEN_PRO", "CITIZEN_MAX", "LAWYER_PRO", "LAWYER_MAX"].entries()) {
+  for (const [i, tier] of ["CITIZEN_PRO", "CITIZEN_MAX", "CITIZEN_ULTRA", "LAWYER_PRO", "LAWYER_MAX", "LAWYER_ULTRA"].entries()) {
     checkoutEnv["RAZORPAY_" + tier + "_PLAN_ID"] = "plan_checkout" + i;
-    checkoutEnv["RAZORPAY_" + tier + "_AMOUNT_PAISE"] = "10000";
+    checkoutEnv["RAZORPAY_" + tier + "_AMOUNT_PAISE"] = String([49900, 79900, 99900][i % 3]);
   }
   let posts = 0;
   let releasePost;

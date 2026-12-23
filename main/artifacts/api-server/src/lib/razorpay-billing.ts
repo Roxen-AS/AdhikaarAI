@@ -1,7 +1,15 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
+export const monthlyPlanPricesPaise = {
+  free: 0,
+  pro: 49_900,
+  max: 79_900,
+  ultra: 99_900,
+} as const;
+
+export type PlanTier = keyof typeof monthlyPlanPricesPaise;
 
 const roles = ["citizen", "lawyer"] as const;
-const paidTiers = ["pro", "max"] as const;
+const paidTiers = ["pro", "max", "ultra"] as const;
 
 export interface RazorpayPlan {
   role: typeof roles[number];
@@ -15,11 +23,11 @@ export function readRazorpayPlans(env: NodeJS.ProcessEnv): RazorpayPlan[] {
   const plans = roles.flatMap(role => paidTiers.map(tier => {
     const prefix = "RAZORPAY_" + role.toUpperCase() + "_" + tier.toUpperCase();
     const id = env[prefix + "_PLAN_ID"]?.trim() ?? "";
-    const amountText = env[prefix + "_AMOUNT_PAISE"]?.trim() ?? "";
-    const amountPaise = Number(amountText);
-    if (!/^plan_[A-Za-z0-9]+$/.test(id) || !/^\d+$/.test(amountText) ||
-        !Number.isSafeInteger(amountPaise) || amountPaise <= 0) {
-      throw new Error("Set a valid provider plan ID and integer INR amount in paise for " + role + " " + tier + ".");
+    const amountText = env[prefix + "_AMOUNT_PAISE"]?.trim();
+    const amountPaise = monthlyPlanPricesPaise[tier];
+    if (!/^plan_[A-Za-z0-9]+$/.test(id) ||
+        (amountText !== undefined && amountText !== String(amountPaise))) {
+      throw new Error("Set a valid provider plan ID and use the approved INR price for " + role + " " + tier + ".");
     }
     return { role, tier, id, amountPaise };
   }));

@@ -9,7 +9,7 @@ export const razorpaySubscriptions = pgTable("razorpay_subscriptions", {
   userId: integer("user_id").notNull().references(() => users.id, { onDelete: "restrict" }),
   mode: text("mode", { enum: ["test", "live"] }).notNull(),
   role: text("role", { enum: ["citizen", "lawyer"] }).notNull(),
-  tier: text("tier", { enum: ["pro", "max"] }).notNull(),
+  tier: text("tier", { enum: ["pro", "max", "ultra"] }).notNull(),
   planId: text("plan_id").notNull(),
   amountPaise: integer("amount_paise").notNull(),
   verifiedInvoiceId: text("verified_invoice_id"),
@@ -25,6 +25,6 @@ export const razorpaySubscriptions = pgTable("razorpay_subscriptions", {
   index("razorpay_subscriptions_reconcile_idx").on(table.mode, table.reconcileAfter),
   check("razorpay_subscriptions_mode_check", sql`${table.mode} in ('test', 'live')`),
   check("razorpay_subscriptions_role_check", sql`${table.role} in ('citizen', 'lawyer')`),
-  check("razorpay_subscriptions_tier_check", sql`${table.tier} in ('pro', 'max')`),
+  check("razorpay_subscriptions_tier_check", sql`${table.tier} in ('pro', 'max', 'ultra')`),
   check("razorpay_subscriptions_amount_check", sql`${table.amountPaise} > 0`),
 ]);

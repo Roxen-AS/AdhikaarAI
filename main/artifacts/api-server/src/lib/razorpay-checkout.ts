@@ -13,7 +13,7 @@ export function sandboxCheckoutPlans(env: NodeJS.ProcessEnv): RazorpayPlan[] | n
 }
 
 /** Create only sandbox subscriptions. A failed or ambiguous POST is never retried automatically. */
-export async function createSandboxCheckout(userId: number, tier: "pro" | "max", expectedAmountPaise: number, env: NodeJS.ProcessEnv, request: typeof fetch = fetch) {
+export async function createSandboxCheckout(userId: number, tier: "pro" | "max" | "ultra", expectedAmountPaise: number, env: NodeJS.ProcessEnv, request: typeof fetch = fetch) {
   const plans = sandboxCheckoutPlans(env);
   if (!plans) return { status: "unavailable" } as const;
   const [account] = await db.select({ role: users.role, admin: users.isPlatformAdmin }).from(users).where(eq(users.id, userId));

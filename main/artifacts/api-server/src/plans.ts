@@ -1,8 +1,10 @@
 import { and, count, eq, gt, sql } from "drizzle-orm";
 import { aiRequestReservations, db, monthlyUsage } from "@workspace/db";
 
+import { monthlyPlanPricesPaise, type PlanTier } from "./lib/razorpay-billing";
+
 export type AccountRole = "citizen" | "lawyer";
-export type PlanTier = "free" | "pro" | "max";
+export type { PlanTier } from "./lib/razorpay-billing";
 
 interface SubscriptionRecord {
   subscriptionPlan?: string | null;
@@ -15,17 +17,19 @@ const PLAN_ENTITLEMENTS = {
     free: { monthlyAiRequests: 10, lawyersPerSearch: 3 },
     pro: { monthlyAiRequests: 100, lawyersPerSearch: 10 },
     max: { monthlyAiRequests: 300, lawyersPerSearch: 25 },
+    ultra: { monthlyAiRequests: 500, lawyersPerSearch: 50 },
   },
   lawyer: {
     free: { monthlyAiRequests: 20, lawyersPerSearch: 0 },
     pro: { monthlyAiRequests: 200, lawyersPerSearch: 0 },
     max: { monthlyAiRequests: 1000, lawyersPerSearch: 0 },
+    ultra: { monthlyAiRequests: 1500, lawyersPerSearch: 0 },
   },
 } as const;
 
 export function activePlan(record: SubscriptionRecord): PlanTier {
   const requested = record.subscriptionPlan;
-  if (requested !== "pro" && requested !== "max") return "free";
+  if (requested !== "pro" && requested !== "max" && requested !== "ultra") return "free";
   if (record.subscriptionStatus !== "active" || !record.subscriptionEndsAt) return "free";
   const expiry = new Date(record.subscriptionEndsAt).getTime();
   return Number.isFinite(expiry) && expiry > Date.now() ? requested : "free";
@@ -39,6 +43,7 @@ export function publicPlans(role: AccountRole) {
   return Object.entries(PLAN_ENTITLEMENTS[role]).map(([tier, entitlements]) => ({
     tier,
     ...entitlements,
+    amountPaise: monthlyPlanPricesPaise[tier as PlanTier],
   }));
 }
 

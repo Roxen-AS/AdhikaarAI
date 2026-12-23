@@ -149,6 +149,18 @@ try {
   const citizen = await account("citizen");
   const disabledCheckout = await json("/plans/me", 200, staff.cookie);
   assert.deepEqual(disabledCheckout.sandboxPlans, []);
+  for (const account of [staff, citizen]) {
+    const plans = await json("/plans/me", 200, account.cookie);
+    assert.deepEqual(plans.plans.map(({ tier, amountPaise }) => [tier, amountPaise]), [["free", 0], ["pro", 49900], ["max", 79900], ["ultra", 99900]]);
+  }
+  await db.query("update users set subscription_plan='ultra', subscription_status='active', subscription_ends_at=now()+interval '1 day' where id=$1", [citizen.id]);
+  const ultraPlan = await json("/plans/me", 200, citizen.cookie);
+  assert.equal(ultraPlan.currentPlan, "ultra");
+  assert.equal(ultraPlan.monthlyAiRequests.limit, 500);
+  assert.equal(ultraPlan.lawyersPerSearch, 50);
+  await db.query("update users set subscription_ends_at=now()-interval '1 second' where id=$1", [citizen.id]);
+  assert.equal((await json("/plans/me", 200, citizen.cookie)).currentPlan, "free");
+  await db.query("update users set subscription_plan='free', subscription_status='free', subscription_ends_at=null where id=$1", [citizen.id]);
   await json("/plans/sandbox-checkout", 503, staff.cookie, { tier: "pro", expectedAmountPaise: 10000, confirm: true });
   const billingFixture = await account("citizen");
   const billingSubscriptionId = "sub_" + randomUUID().replaceAll("-", "");

@@ -17,7 +17,7 @@ router.post("/plans/sandbox-checkout", async (req, res): Promise<void> => {
     res.status(403).json({ error: "Sandbox checkout is available on the web only." }); return;
   }
   const { tier, expectedAmountPaise, confirm } = req.body ?? {};
-  if ((tier !== "pro" && tier !== "max") || !Number.isSafeInteger(expectedAmountPaise) || expectedAmountPaise <= 0 || confirm !== true) {
+  if ((tier !== "pro" && tier !== "max" && tier !== "ultra") || !Number.isSafeInteger(expectedAmountPaise) || expectedAmountPaise <= 0 || confirm !== true) {
     res.status(400).json({ error: "Confirm the sandbox plan and displayed price." }); return;
   }
   try {
@@ -73,7 +73,7 @@ router.get("/plans/me", async (req, res): Promise<void> => {
       lawyerDirectoryAvailable: isLawyerDirectoryEnabled(),
       sandboxPlans: user.isPlatformAdmin ? (sandboxCheckoutPlans(process.env) ?? []).filter(plan => plan.role === role).map(({ tier, amountPaise }) => ({ tier, amountPaise })) : [],
       upgradeAvailable: false,
-      upgradeMessage: "Paid plans are not available yet. Monthly prices and a verified payment flow have not been configured.",
+      upgradeMessage: "Paid checkout will open after payment verification and billing setup are complete.",
     });
   } catch (err) {
     req.log.error({ err }, "Plan lookup failed");
