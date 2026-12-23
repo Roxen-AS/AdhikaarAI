@@ -2,7 +2,7 @@ import { Router, type IRouter, type Request } from "express";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import bcrypt from "bcryptjs";
 import { and, eq, gt, isNull, lt, ne, sql } from "drizzle-orm";
-import { db, users, wallets, lawyerProfiles, walletTransactions, conversations, sessions, authActionTokens, pilotInviteRedemptions, userLegalAcceptances, razorpaySubscriptions } from "@workspace/db";
+import { db, users, wallets, lawyerProfiles, walletTransactions, conversations, sessions, authActionTokens, pilotInviteRedemptions, userLegalAcceptances, razorpayCheckoutAttempts, razorpaySubscriptions } from "@workspace/db";
 import { LEGAL_DOCUMENTS_PUBLISHED, LEGAL_DOCUMENT_VERSIONS } from "@workspace/api-zod";
 import { authActionUrl, isAuthEmailConfigured, isProductionContactAddress, sendAuthEmail, supportInboxAddress } from "../lib/auth-email";
 import { ObjectStorageService } from "../lib/objectStorage";
@@ -597,7 +597,9 @@ router.delete("/auth/account", async (req, res): Promise<void> => {
         .where(eq(walletTransactions.userId, userId)).limit(1);
       const [subscription] = await tx.select({ id: razorpaySubscriptions.subscriptionId }).from(razorpaySubscriptions)
         .where(eq(razorpaySubscriptions.userId, userId)).limit(1);
-      if ((wallet?.balance ?? 0) !== 0 || transaction || subscription) {
+      const [checkout] = await tx.select({ id: razorpayCheckoutAttempts.attemptId }).from(razorpayCheckoutAttempts)
+        .where(eq(razorpayCheckoutAttempts.userId, userId)).limit(1);
+      if ((wallet?.balance ?? 0) !== 0 || transaction || subscription || checkout) {
         return { status: 409, error: "Your account has wallet or payment records that need review before deletion. Contact support to continue." };
       }
 

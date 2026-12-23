@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { createSandboxCheckout } from "../artifacts/api-server/src/lib/razorpay-checkout.ts";
 import { reconcileNextRazorpaySubscription } from "../artifacts/api-server/src/lib/razorpay-reconciliation.ts";
 import { pool } from "../lib/db/src/index.ts";
 
@@ -30,6 +31,8 @@ const request = async target => {
   throw new Error("Unexpected fixture request");
 };
 let userId;
+let checkoutUserId;
+let failedUserId;
 try {
   const { rows: [user] } = await pool.query("insert into users(email,name,role,password_hash) values ($1,'Billing fixture','citizen','fixture') returning id", [suffix + "@example.test"]);
   userId = user.id;
@@ -81,9 +84,68 @@ try {
   assert.equal(row.verified_period_end, null);
   assert.equal(row.subscription_plan, "free");
   console.log("Razorpay sandbox reconciliation passed: durable evidence, retry on provider failure, refund invalidation, and no live entitlement changes.");
+  const { rows: [checkoutUser] } = await pool.query("insert into users(email,name,role,password_hash,is_platform_admin) values ($1,'Checkout fixture','citizen','fixture',true) returning id", [suffix + "@checkout.example.test"]);
+  checkoutUserId = checkoutUser.id;
+  const checkoutEnv = { ...env, RAZORPAY_SANDBOX_CHECKOUT_ENABLED: "true", RAZORPAY_WEBHOOK_ENABLED: "true", RAZORPAY_WEBHOOK_SECRET: "fixture-signature" };
+  for (const [i, tier] of ["CITIZEN_PRO", "CITIZEN_MAX", "LAWYER_PRO", "LAWYER_MAX"].entries()) {
+    checkoutEnv["RAZORPAY_" + tier + "_PLAN_ID"] = "plan_checkout" + i;
+    checkoutEnv["RAZORPAY_" + tier + "_AMOUNT_PAISE"] = "10000";
+  }
+  let posts = 0;
+  let releasePost;
+  let postStarted;
+  const startedPost = new Promise(resolve => { postStarted = resolve; });
+  const releasedPost = new Promise(resolve => { releasePost = resolve; });
+  const checkoutFetch = async (target, options) => {
+    if (options.method !== "POST") return Response.json({ id: "plan_checkout0", entity: "plan", period: "monthly", interval: 1, item: { currency: "INR", amount } });
+    posts++;
+    const body = JSON.parse(options.body);
+    assert.equal(body.plan_id, "plan_checkout0");
+    assert.equal(body.customer_notify, false);
+    assert.equal(body.quantity, 1);
+    assert.equal(body.total_count, 12);
+    postStarted();
+    await releasedPost;
+    return Response.json({ id: "sub_checkout" + suffix, entity: "subscription", plan_id: body.plan_id, status: "created", quantity: 1, total_count: 12, notes: body.notes, short_url: "https://rzp.io/rzp/fixture" });
+  };
+  assert.equal((await createSandboxCheckout(userId, "pro", amount, checkoutEnv, checkoutFetch)).status, "forbidden");
+  assert.equal((await createSandboxCheckout(checkoutUserId, "pro", amount, { ...checkoutEnv, RAZORPAY_KEY_ID: "rzp_live_fixture" }, checkoutFetch)).status, "unavailable");
+  assert.equal((await createSandboxCheckout(checkoutUserId, "pro", amount + 1, checkoutEnv, checkoutFetch)).status, "price_changed");
+  const checkout = createSandboxCheckout(checkoutUserId, "pro", amount, checkoutEnv, checkoutFetch);
+  await startedPost;
+  try {
+    assert.equal((await createSandboxCheckout(checkoutUserId, "pro", amount, checkoutEnv, checkoutFetch)).status, "review_required");
+  } finally { releasePost(); }
+  const result = await checkout;
+  assert.equal(result.status, "ready");
+  assert.equal((await createSandboxCheckout(checkoutUserId, "pro", amount, checkoutEnv, checkoutFetch)).subscriptionId, result.subscriptionId);
+  assert.equal(posts, 1);
+  const { rows: [bound] } = await pool.query("select s.user_id,s.mode,u.subscription_plan from razorpay_subscriptions s join users u on s.user_id=u.id where s.subscription_id=$1", [result.subscriptionId]);
+  assert.deepEqual(bound, { user_id: checkoutUserId, mode: "test", subscription_plan: "free" });
+  const { rows: [failedUser] } = await pool.query("insert into users(email,name,role,password_hash,is_platform_admin) values ($1,'Failure fixture','citizen','fixture',true) returning id", [suffix + "@failure.example.test"]);
+  failedUserId = failedUser.id;
+  let failedPosts = 0;
+  const ambiguousFetch = async (target, options) => {
+    if (options.method !== "POST") return checkoutFetch(target, options);
+    failedPosts++;
+    throw new Error("Synthetic connection lost after creation");
+  };
+  await assert.rejects(createSandboxCheckout(failedUserId, "pro", amount, checkoutEnv, ambiguousFetch), /connection lost/);
+  assert.equal((await createSandboxCheckout(failedUserId, "pro", amount, checkoutEnv, ambiguousFetch)).status, "review_required");
+  assert.equal(failedPosts, 1);
+  console.log("Sandbox checkout passed: staff-only, exact price, test-only keys, durable binding, duplicate prevention and ambiguous provider response protection.");
 } finally {
   await pool.query("delete from razorpay_webhook_events where subscription_id=$1", [subscriptionId]);
   await pool.query("delete from razorpay_subscriptions where subscription_id=$1", [subscriptionId]);
+  if (failedUserId) {
+    await pool.query("delete from razorpay_checkout_attempts where user_id=$1", [failedUserId]);
+    await pool.query("delete from users where id=$1", [failedUserId]);
+  }
+  if (checkoutUserId) {
+    await pool.query("delete from razorpay_checkout_attempts where user_id=$1", [checkoutUserId]);
+    await pool.query("delete from razorpay_subscriptions where user_id=$1", [checkoutUserId]);
+    await pool.query("delete from users where id=$1", [checkoutUserId]);
+  }
   if (userId) await pool.query("delete from users where id=$1", [userId]);
   await pool.end();
 }

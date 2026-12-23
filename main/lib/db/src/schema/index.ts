@@ -18,3 +18,4 @@ export * from "./support_requests";
 export * from "./user_legal_acceptances";
 export * from "./razorpay_webhook_events";
 export * from "./razorpay_subscriptions";
+export * from "./razorpay_checkout_attempts";

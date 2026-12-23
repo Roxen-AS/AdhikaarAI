@@ -4,7 +4,36 @@ import { db, monthlyUsage, users } from "@workspace/db";
 import { activePlan, planEntitlements, publicPlans, type AccountRole } from "../plans";
 import { isLawyerDirectoryEnabled } from "../lib/lawyer-directory-gate";
 
+import { createSandboxCheckout, sandboxCheckoutPlans } from "../lib/razorpay-checkout";
+import { enforceRateLimits } from "./rate-limit";
+
 const router: IRouter = Router();
+
+router.post("/plans/sandbox-checkout", async (req, res): Promise<void> => {
+  const userId = req.session?.userId;
+  if (!userId) { res.status(401).json({ error: "Not authenticated" }); return; }
+  const origin = req.get("Origin");
+  if (!origin || origin === "https://localhost" || origin === "capacitor://localhost") {
+    res.status(403).json({ error: "Sandbox checkout is available on the web only." }); return;
+  }
+  const { tier, expectedAmountPaise, confirm } = req.body ?? {};
+  if ((tier !== "pro" && tier !== "max") || !Number.isSafeInteger(expectedAmountPaise) || expectedAmountPaise <= 0 || confirm !== true) {
+    res.status(400).json({ error: "Confirm the sandbox plan and displayed price." }); return;
+  }
+  try {
+    if (!sandboxCheckoutPlans(process.env)) { res.status(503).json({ error: "Sandbox checkout is unavailable." }); return; }
+    if (await enforceRateLimits(req, res, [{ scope: "billing:sandbox", identifier: String(userId), maxAttempts: 10, windowSeconds: 3600 }])) return;
+    const result = await createSandboxCheckout(userId, tier, expectedAmountPaise, process.env);
+    if (result.status === "ready") { res.json(result); return; }
+    if (result.status === "forbidden") { res.status(403).json({ error: "Platform staff access required." }); return; }
+    if (result.status === "price_changed") { res.status(409).json({ error: "Plan price changed. Reload plans before continuing." }); return; }
+    if (result.status === "review_required") { res.status(409).json({ error: "A sandbox checkout needs review before another can be created." }); return; }
+    res.status(503).json({ error: "Sandbox checkout is unavailable." });
+  } catch (err) {
+    req.log.error({ err }, "Sandbox checkout initiation failed");
+    res.status(503).json({ error: "Sandbox checkout could not be confirmed. Contact support before retrying." });
+  }
+});
 
 router.get("/plans/me", async (req, res): Promise<void> => {
   res.setHeader("Cache-Control", "no-store");
@@ -14,6 +43,7 @@ router.get("/plans/me", async (req, res): Promise<void> => {
   try {
     const [user] = await db.select({
       role: users.role,
+      isPlatformAdmin: users.isPlatformAdmin,
       subscriptionPlan: users.subscriptionPlan,
       subscriptionStatus: users.subscriptionStatus,
       subscriptionEndsAt: users.subscriptionEndsAt,
@@ -41,6 +71,7 @@ router.get("/plans/me", async (req, res): Promise<void> => {
       lawyersPerSearch: role === "citizen" ? entitlement.lawyersPerSearch : null,
       plans: publicPlans(role),
       lawyerDirectoryAvailable: isLawyerDirectoryEnabled(),
+      sandboxPlans: user.isPlatformAdmin ? (sandboxCheckoutPlans(process.env) ?? []).filter(plan => plan.role === role).map(({ tier, amountPaise }) => ({ tier, amountPaise })) : [],
       upgradeAvailable: false,
       upgradeMessage: "Paid plans are not available yet. Monthly prices and a verified payment flow have not been configured.",
     });

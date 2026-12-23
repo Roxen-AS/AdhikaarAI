@@ -147,6 +147,9 @@ try {
   }
   const staff = await account("lawyer", true);
   const citizen = await account("citizen");
+  const disabledCheckout = await json("/plans/me", 200, staff.cookie);
+  assert.deepEqual(disabledCheckout.sandboxPlans, []);
+  await json("/plans/sandbox-checkout", 503, staff.cookie, { tier: "pro", expectedAmountPaise: 10000, confirm: true });
   const billingFixture = await account("citizen");
   const billingSubscriptionId = "sub_" + randomUUID().replaceAll("-", "");
   await db.query("insert into razorpay_subscriptions(subscription_id,user_id,mode,role,tier,plan_id,amount_paise,reconcile_after) values ($1,$2,'test','citizen','pro','plan_Fixture',10000,now()+interval '1 day')", [billingSubscriptionId, billingFixture.id]);

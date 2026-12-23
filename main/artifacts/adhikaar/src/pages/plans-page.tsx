@@ -1,4 +1,6 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { useState } from "react";
+import { Capacitor } from "@capacitor/core";
 import { useLocation } from "wouter";
 import { ArrowLeft, Crown, Loader2, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -12,6 +14,7 @@ interface PlanData {
   lawyersPerSearch: number | null;
   plans: Array<{ tier: PlanTier; monthlyAiRequests: number; lawyersPerSearch: number }>;
   lawyerDirectoryAvailable?: boolean;
+  sandboxPlans?: Array<{ tier: "pro" | "max"; amountPaise: number }>;
   upgradeAvailable: boolean;
   upgradeMessage: string;
 }
@@ -32,6 +35,22 @@ export default function PlansPage() {
     },
   });
   const data = plans.data;
+  const [checkoutUrl, setCheckoutUrl] = useState<string | null>(null);
+  const sandbox = useMutation({
+    mutationFn: async (plan: { tier: "pro" | "max"; amountPaise: number }) => {
+      const response = await fetch("/api/plans/sandbox-checkout", {
+        method: "POST", credentials: "include", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tier: plan.tier, expectedAmountPaise: plan.amountPaise, confirm: true }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Sandbox checkout is unavailable.");
+      if (typeof result.checkoutUrl !== "string" || !/^https:\/\/rzp\.io\/[A-Za-z0-9/_-]+$/.test(result.checkoutUrl)) throw new Error("Invalid checkout link.");
+      return result.checkoutUrl as string;
+    },
+    onMutate: () => setCheckoutUrl(null),
+    onSuccess: setCheckoutUrl,
+  });
+  const sandboxPlans = Capacitor.isNativePlatform() ? [] : data?.sandboxPlans ?? [];
 
   const isLawyer = (data?.role ?? user?.role) === "lawyer";
   const usagePercent = data
@@ -111,6 +130,22 @@ export default function PlansPage() {
                   );
                 })}
               </section>
+              {sandboxPlans.length > 0 && (
+                <section className="rounded-2xl border border-border bg-card p-5 space-y-3">
+                  <h2 className="font-semibold">Staff payment testing</h2>
+                  <p className="text-sm text-muted-foreground">Test-mode Razorpay checkout. No real money is charged and your app plan stays unchanged. Each test subscription has up to 12 monthly billing cycles.</p>
+                  <div className="flex flex-wrap gap-2">
+                    {sandboxPlans.map(plan => (
+                      <Button key={plan.tier} variant="outline" disabled={sandbox.isPending} onClick={() => sandbox.mutate(plan)}>
+                        Test {plan.tier.toUpperCase()} · ₹{(plan.amountPaise / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 })}/month
+                      </Button>
+                    ))}
+                  </div>
+                  {sandbox.isPending && <p role="status" className="text-sm text-muted-foreground">Preparing test checkout…</p>}
+                  {sandbox.isError && <p role="alert" className="text-sm text-destructive">{sandbox.error.message}</p>}
+                  {checkoutUrl && <a href={checkoutUrl} target="_blank" rel="noopener noreferrer" className="inline-flex text-sm font-medium text-primary underline">Open Razorpay test checkout</a>}
+                </section>
+              )}
               <p className="rounded-xl border border-border/60 bg-card/40 p-4 text-center text-xs leading-5 text-muted-foreground">{data.upgradeMessage} Prices and billing terms will be shown before purchase. Search filters and years in practice determine the order.</p>
             </>
           )}
