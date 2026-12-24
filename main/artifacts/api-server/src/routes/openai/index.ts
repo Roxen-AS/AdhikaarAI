@@ -487,6 +487,7 @@ router.post("/openai/conversations/:id/messages", async (req, res): Promise<void
           if (choice?.finish_reason === "stop") finished = true;
         }
         if (signal.aborted || !finished || !answer.trim()) throw new Error("Model did not complete an answer");
+        if (containsExplicitChatSecret(answer)) throw new Error("Model output failed privacy screening");
         const sanitized = sanitizeLegalAnswer(answer, retrievedSources.length);
         if (sanitized === null) throw new Error("Answer did not cite a retrieved source");
         return sanitized;

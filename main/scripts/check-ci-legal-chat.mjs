@@ -217,6 +217,9 @@ try {
   }
   const sensitive = await json(path, 400, citizen.cookie, prompt(marker + " Aadhaar number: 0000 0000 0000"));
   assert.match(sensitive.error, /remove identity numbers/i);
+  for (const secret of ["PAN card: ABCDE1234F", "Aadhaar: ۱۲۳۴ ۵۶۷۸ ۹۰۱۲"]) {
+    await json(path, 400, citizen.cookie, prompt(marker + " " + secret));
+  }
   assert.equal(modelCalls, 0);
   assert.equal(fallbackCalls, 0);
   await usage(0);
@@ -229,6 +232,13 @@ try {
   reply = "Unsupported answer [9]";
   assert.ok((await send())[0].error);
   await usage(0);
+  reply = "PAN: ABCDE1234F [1]";
+  fallbackReply = "UPI PIN is 1234 [1]";
+  const blockedReply = (await send())[0];
+  assert.ok(blockedReply.error);
+  assert.doesNotMatch(JSON.stringify(blockedReply), /ABCDE1234F|1234/);
+  await usage(0);
+  fallbackReply = "Unsupported fallback [9]";
   reply = "Incomplete answer [1]";
   finishReason = "length";
   assert.ok((await send())[0].error);
@@ -238,12 +248,12 @@ try {
   finishReason = "stop";
   assert.equal((await send())[0].content, reply);
   await usage(1);
-  assert.equal(fallbackCalls, 2, "Only failed primary attempts should reach the fallback");
+  assert.equal(fallbackCalls, 3, "Only failed primary attempts should reach the fallback");
 
   reply = "Primary failed [9]";
   fallbackReply = "Synthetic fallback answer [1]";
   assert.equal((await send())[0].content, fallbackReply);
-  assert.equal(fallbackCalls, 3);
+  assert.equal(fallbackCalls, 4);
   await usage(2);
 
   reply = "Synthetic answer [1]";
@@ -253,7 +263,7 @@ try {
   };
   assert.match((await send())[0].error, /source review changed/i);
   await usage(2);
-  assert.equal(fallbackCalls, 3);
+  assert.equal(fallbackCalls, 4);
   const history = await json("/openai/conversations/" + conversation.id, 200, citizen.cookie);
   assert.ok(history.messages.find(message => message.role === "assistant").sources[0].reviewUnavailable);
   beforeReply = undefined;

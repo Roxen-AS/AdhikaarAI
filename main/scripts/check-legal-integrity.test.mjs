@@ -50,11 +50,26 @@ test("legal chat blocks labelled credentials without rejecting ordinary legal qu
     "password = fixture-secret",
     "UPI PIN: 0000",
     "api_key: fixture-key",
+    "Aadhaar: ১২৩৪ ৫৬৭৮ ৯০১২",
+    "Aadhaar: ૧૨૩૪ ૫૬૭૮ ૯૦૧૨",
+    "आधार नंबर १२३४\u200b५६७८\u200f९०१२",
+    "OTP is ௧௨௩ ௪௫௬",
+    "UPI PIN is 1234",
+    "CVV 123",
+    "PAN card no. ABCDE1234F",
+    "rzp_test_FixtureOnly1234",
+    "client_secret = synthetic",
+    "RAZORPAY_KEY_SECRET=synthetic-test-value",
+    "postgresql://fixture:synthetic@example.invalid/db",
+    "Authorization: Bearer synthetic.token.fixture",
   ]) assert.equal(containsExplicitChatSecret(content), true, content);
   for (const content of [
     "Can a landlord demand my Aadhaar number?",
     "What are my rights if someone asks for my OTP?",
     "How do I report password theft?",
+    "Do I need a PAN card to file a complaint?",
+    "Is it legal to ask for a UPI PIN?",
+    "What is the court jurisdiction for postal PIN 110001?",
     "What is the appeal procedure for case 123456789012?",
   ]) assert.equal(containsExplicitChatSecret(content), false, content);
 });
