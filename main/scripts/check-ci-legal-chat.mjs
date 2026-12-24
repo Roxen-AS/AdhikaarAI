@@ -180,11 +180,18 @@ try {
     const token = action.hash.slice(1);
     assert.match(token, /^[\w-]{43}$/);
     const payload = { token, password: randomUUID() };
-    await json(redeem, 200, null, payload);
+    const other = page === "verify-email" ? "/auth/password-reset" : "/auth/email/verify";
+    await json(other, 400, null, payload);
+    const results = await Promise.all([request(redeem, null, payload), request(redeem, null, payload)]);
+    assert.deepEqual(results.map(response => response.status).sort(), [200, 400]);
+    for (const response of results) await response.body?.cancel();
+    await json(redeem, 400, null, payload);
+    const purpose = page === "verify-email" ? "verify_email" : "password_reset";
+    await db.query("update auth_action_tokens set consumed_at=null, expires_at=now()-interval '1 minute' where user_id=$1 and purpose=$2", [recovery.id, purpose]);
     await json(redeem, 400, null, payload);
   }
   await json("/auth/me", 401, recovery.cookie);
-  console.log("Account email checks passed: stalled provider, generic responses, single-use links and revoked sessions.");
+  console.log("Account email checks passed: stalled provider, generic responses, purpose binding, concurrent redemption, expiry and revoked sessions.");
   const disabledCheckout = await json("/plans/me", 200, staff.cookie);
   assert.deepEqual(disabledCheckout.sandboxPlans, []);
   assert.equal(disabledCheckout.sandboxCheckout, null);
