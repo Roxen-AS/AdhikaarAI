@@ -139,10 +139,22 @@ async function verifyPilot() {
   assert.equal(session.status, 401, "Session endpoint requires authentication");
   assert.match(session.headers.get("cache-control") ?? "", /\bno-store\b/i, "Session response must not be stored");
   assert.equal(session.headers.has("set-cookie"), false, "Anonymous session checks must not create a cookie");
-  const anonymousSupport = await request("/api/support/mine");
-  assert.equal(anonymousSupport.status, 401, "Support history requires authentication");
-  assert.match(anonymousSupport.headers.get("cache-control") ?? "", /\bno-store\b/i);
-  await anonymousSupport.body?.cancel();
+  for (const path of [
+    "/api/support/mine",
+    "/api/connections",
+    "/api/connections/1/messages",
+    "/api/connections/1/messages?page=latest",
+    "/api/legal-sources",
+    "/api/legal-sources/1",
+    "/api/openai/conversations",
+  ]) {
+    const anonymous = await request(path);
+    assert.equal(anonymous.status, 401, path + " requires authentication");
+    assert.match(anonymous.headers.get("cache-control") ?? "", /\bno-store\b/i, path);
+    assert.equal(anonymous.headers.has("set-cookie"), false, path + " must not create an anonymous session");
+    await anonymous.body?.cancel();
+  }
+  console.log("Anonymous access denied for support, connections, both message formats, source reviews and legal chat.");
   if (!localCi) {
     assert.match(home.headers.get("strict-transport-security") ?? "", /\bmax-age=[1-9]\d*/i, "Public pilot must advertise HSTS");
   }
