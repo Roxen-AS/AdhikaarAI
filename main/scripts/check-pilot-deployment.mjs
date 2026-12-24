@@ -107,7 +107,7 @@ if (!process.exitCode) {
 async function verifyPilot() {
   const signup = await request("/api/auth/signup-status");
   assert.equal(signup.status, 200, "Signup status endpoint");
-  const { available, inviteOnly } = await signup.json();
+  const { available, inviteOnly, accountEmailAvailable } = await signup.json();
   assert.ok(available === false || (available === true && inviteOnly === true), "Public registration must be closed");
   assert.equal((await request("/api/lawyers")).status, 503, "Lawyer discovery should be gated");
   console.log("Database is ready, public signup is closed, and lawyer discovery is gated.");
@@ -173,6 +173,7 @@ async function verifyPilot() {
   console.log("Android and iOS login preflights allow credentials.");
 
   if (checkEmailConfiguration) {
+    const failures = []
     for (const path of ["/api/auth/email/resend-verification", "/api/auth/password-reset/request"]) {
       const response = await request(path, {
         method: "POST",
@@ -182,7 +183,11 @@ async function verifyPilot() {
       });
       const status = response.status;
       await response.body?.cancel();
-      assert.equal(status, 202, path + " must accept requests when transactional email is configured");
+      if (status !== 202) failures.push(path + " returned HTTP " + status + " (expected 202)");
+    }
+    if (accountEmailAvailable !== true) failures.push("Signup status does not report account email as available");
+    if (failures.length) {
+      throw new Error("Account email readiness failed. " + failures.join(". ") + ". Check RESEND_API_KEY, AUTH_EMAIL_FROM and AUTH_PUBLIC_URL in Render. No email was sent.");
     }
     console.log("Transactional email configuration passed both request gates. No email was sent.");
   }
