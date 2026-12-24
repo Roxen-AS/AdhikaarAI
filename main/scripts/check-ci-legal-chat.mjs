@@ -290,6 +290,20 @@ try {
   );
   await db.query("insert into legal_source_chunks(source_id,ordinal,section,heading,content) values($1,0,'4','Fixture','complaint procedures what is the')", [wordSource.id]);
   await approve("/legal-sources/" + wordSource.id);
+  const privateMarker = "privatefixture" + randomUUID().replaceAll("-", "");
+  const { rows: [privateSource] } = await db.query(
+    "insert into legal_sources(title,citation,official_url,source_as_of,content_sha256) values ('Synthetic privacy fixture','Synthetic citation','https://www.indiacode.nic.in/synthetic','Test version',$1) returning id",
+    [randomUUID()],
+  );
+  await db.query("insert into legal_source_chunks(source_id,ordinal,heading,content) values($1,0,'Fixture',$2)", [privateSource.id, privateMarker + " UPI PIN is 1234"]);
+  await approve("/legal-sources/" + privateSource.id);
+  const privateChat = await json("/openai/conversations", 201, staff.cookie, { title: "Synthetic", mode: "lawyer", language: "en" });
+  const callsBeforeScreening = [modelCalls, fallbackCalls];
+  const screened = await json("/openai/conversations/" + privateChat.id + "/messages", 422, staff.cookie, { ...prompt(privateMarker), mode: "lawyer" });
+  assert.match(screened.error, /safely use/i);
+  assert.deepEqual([modelCalls, fallbackCalls], callsBeforeScreening);
+  assert.deepEqual((await json("/openai/conversations/" + privateChat.id, 200, staff.cookie)).messages, []);
+
   const linguisticAnswer = await request(path, citizen.cookie, prompt("What is the complaint procedure?"));
   assert.equal(linguisticAnswer.status, 200);
   const linguisticEvents = (await linguisticAnswer.text()).split("\n").filter(line => line.startsWith("data: ")).map(line => JSON.parse(line.slice(6)));

@@ -447,6 +447,13 @@ router.post("/openai/conversations/:id/messages", async (req, res): Promise<void
       { role: "user", content: userContent },
     ];
 
+    // Screen the final payload, including reviewed excerpts and citation metadata.
+    if (chatMessages.some(message => containsExplicitChatSecret(message.content))) {
+      await releaseReservation();
+      res.status(422).json({ error: "We couldn't safely use the retrieved material. Try another question or contact support." });
+      return;
+    }
+
     res.setHeader("Content-Type", "text/event-stream");
     res.setHeader("Connection", "keep-alive");
     res.flushHeaders();
