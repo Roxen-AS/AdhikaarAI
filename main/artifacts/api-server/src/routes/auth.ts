@@ -334,17 +334,18 @@ router.post("/auth/email/resend-verification", async (req, res): Promise<void> =
     if (email) policies.push({ scope: "auth:verify-resend:email", identifier: email, maxAttempts: 4, windowSeconds: 3600 });
     if (await enforceRateLimits(req, res, policies)) return;
 
-    if (email) {
-      const [user] = await db.select({ id: users.id, emailVerified: users.emailVerified })
-        .from(users).where(eq(users.email, email));
-      if (user && !user.emailVerified) {
-        try {
+    // Keep account lookup and provider latency out of the public response.
+    if (email) res.once("finish", async () => {
+      try {
+        const [user] = await db.select({ id: users.id, emailVerified: users.emailVerified })
+          .from(users).where(eq(users.email, email));
+        if (user && !user.emailVerified) {
           await issueAuthActionEmail(user.id, email, "verify_email");
-        } catch (err) {
-          req.log.error({ err, userId: user.id }, "Verification email resend failed");
         }
+      } catch (err) {
+        req.log.error({ err }, "Verification email resend failed");
       }
-    }
+    });
     res.status(202).json({ message: genericVerificationMessage });
   } catch (err) {
     req.log.error({ err }, "Verification email resend request failed");
@@ -401,16 +402,17 @@ router.post("/auth/password-reset/request", async (req, res): Promise<void> => {
     if (email) policies.push({ scope: "auth:password-reset:email", identifier: email, maxAttempts: 4, windowSeconds: 3600 });
     if (await enforceRateLimits(req, res, policies)) return;
 
-    if (email) {
-      const [user] = await db.select({ id: users.id }).from(users).where(eq(users.email, email));
-      if (user) {
-        try {
+    // Keep account lookup and provider latency out of the public response.
+    if (email) res.once("finish", async () => {
+      try {
+        const [user] = await db.select({ id: users.id }).from(users).where(eq(users.email, email));
+        if (user) {
           await issueAuthActionEmail(user.id, email, "password_reset");
-        } catch (err) {
-          req.log.error({ err, userId: user.id }, "Password reset email delivery failed");
         }
+      } catch (err) {
+        req.log.error({ err }, "Password reset email delivery failed");
       }
-    }
+    });
     res.status(202).json({ message: genericPasswordResetMessage });
   } catch (err) {
     req.log.error({ err }, "Password reset request failed");

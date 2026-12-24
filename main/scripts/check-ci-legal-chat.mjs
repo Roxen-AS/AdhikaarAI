@@ -65,10 +65,23 @@ try {
   const port = portProbe.address().port;
   await new Promise(resolve => portProbe.close(resolve));
 
-  api = spawn(process.execPath, ["artifacts/api-server/dist/index.mjs"], {
-    stdio: "inherit",
+  // Intercept only the mail provider in the child process. A stalled delivery
+  // must never hold the public response open or disclose account membership.
+  const mailStub = `
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async (url, options) => {
+      if (url !== "https://api.resend.com/emails") return originalFetch(url, options);
+      const { text } = JSON.parse(options.body);
+      process.send({ link: text.split(/\\s+/).find(part => part.startsWith("https://")).trim() });
+      await new Promise(resolve => process.once("message", resolve));
+      return new Response("{}", { status: 200 });
+    };
+  `;
+  api = spawn(process.execPath, ["--import", "data:text/javascript," + encodeURIComponent(mailStub), "artifacts/api-server/dist/index.mjs"], {
+    stdio: ["inherit", "inherit", "inherit", "ipc"],
     env: {
-      ...process.env, PORT: String(port), NODE_ENV: "production",
+      ...process.env, RESEND_API_KEY: "fixture-only", AUTH_EMAIL_FROM: "pilot@pilot.invalid", AUTH_PUBLIC_URL: "https://pilot.invalid",
+      PORT: String(port), NODE_ENV: "production",
       SESSION_SECRET: "synthetic-ci-legal-chat", RENDER_EXTERNAL_HOSTNAME: "pilot.invalid",
       AI_PROVIDER_PRIVACY_REVIEWED: "true", AI_FALLBACK_PRIVACY_REVIEWED: "true",
       RAZORPAY_WEBHOOK_ENABLED: "true", RAZORPAY_WEBHOOK_SECRET: webhookSecret,
@@ -147,6 +160,31 @@ try {
   }
   const staff = await account("lawyer", true);
   const citizen = await account("citizen");
+  const recovery = await account("citizen");
+  const { rows: [recipient] } = await db.query("update users set email_verified=false where id=$1 returning email", [recovery.id]);
+  for (const [route, page, redeem] of [
+    ["/auth/email/resend-verification", "verify-email", "/auth/email/verify"],
+    ["/auth/password-reset/request", "reset-password", "/auth/password-reset"],
+  ]) {
+    const unknown = await json(route, 202, null, { email: randomUUID() + "@example.test" });
+    const delivered = once(api, "message", { signal: AbortSignal.timeout(8000) });
+    const known = await request(route, null, { email: recipient.email });
+    assert.equal(known.status, 202);
+    assert.deepEqual(await known.json(), unknown);
+    const [{ link }] = await delivered;
+    api.send("release");
+    const action = new URL(link);
+    assert.equal(action.origin, "https://pilot.invalid");
+    assert.equal(action.pathname, "/" + page);
+    assert.equal(action.search, "");
+    const token = action.hash.slice(1);
+    assert.match(token, /^[\w-]{43}$/);
+    const payload = { token, password: randomUUID() };
+    await json(redeem, 200, null, payload);
+    await json(redeem, 400, null, payload);
+  }
+  await json("/auth/me", 401, recovery.cookie);
+  console.log("Account email checks passed: stalled provider, generic responses, single-use links and revoked sessions.");
   const disabledCheckout = await json("/plans/me", 200, staff.cookie);
   assert.deepEqual(disabledCheckout.sandboxPlans, []);
   assert.equal(disabledCheckout.sandboxCheckout, null);
