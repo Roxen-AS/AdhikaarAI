@@ -281,6 +281,21 @@ jobs:
           adb shell pidof com.roxenas.adhikaarai
           adb shell dumpsys activity activities > "$RUNNER_TEMP/adhikaar-activities.log"
           grep -F "$activity" "$RUNNER_TEMP/adhikaar-activities.log" | grep -E 'topResumedActivity|mResumedActivity'
+          # A resumed Activity can still be displaying a blank or misconfigured WebView.
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            for attempt in {1..35}; do
+              if timeout 8 adb shell uiautomator dump /sdcard/adhikaar-ui.xml >/dev/null &&
+                timeout 5 adb exec-out cat /sdcard/adhikaar-ui.xml > "$RUNNER_TEMP/signin.xml" &&
+                grep -Fq "Email Address" "$RUNNER_TEMP/signin.xml" &&
+                grep -Fq "Forgot password?" "$RUNNER_TEMP/signin.xml"; then
+                echo "The staging WebView reached the signed-out account form."
+                exit 0
+              fi
+              sleep 2
+            done
+            echo "::error::The staging app did not render the sign-in and recovery controls."
+            exit 1
+          fi
       - name: Save Android staging APK
         if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v6
