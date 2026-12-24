@@ -18,8 +18,8 @@ await db.connect();
 const password = randomUUID();
 const hash = await bcrypt.hash(password, 12);
 const enrollment = "CI/" + randomUUID();
-const request = (path, body, cookie) => fetch(new URL("/api" + path, backend), {
-  method: "POST",
+const request = (path, body, cookie, method = "POST") => fetch(new URL("/api" + path, backend), {
+  method,
   headers: {
     Origin: "https://pilot.invalid", "X-Forwarded-Proto": "https", "Content-Type": "application/json",
     ...(cookie ? { Cookie: cookie } : {}),
@@ -79,6 +79,41 @@ try {
   );
   assert.equal(audit.total, 1);
   console.log("Concurrent duplicate lawyer approvals produce one approved account and one audit decision.");
+  const lawyer = lawyers[approvals.findIndex(response => response.status === 200)];
+  const citizen = await account("citizen");
+  const pending = await account("citizen");
+  const { rows: [profile] } = await db.query("select verification_reviewed_at from lawyer_profiles where user_id=$1", [lawyer.id]);
+  const { rows: [active, waiting] } = await db.query(
+    "insert into connections(citizen_id,lawyer_id,status) values ($1,$3,'pending'),($2,$3,'pending') returning id,citizen_id",
+    [citizen.id, pending.id, lawyer.id],
+  );
+  assert.equal(active.citizen_id, citizen.id);
+  const decide = id => request("/connections/" + id, { status: "connected" }, lawyer.cookie, "PUT");
+  const thread = "/connections/" + active.id + "/messages";
+  const send = cookie => request(thread, { content: "Synthetic question" }, cookie);
+  const read = (path, cookie) => request(path, undefined, cookie, "GET");
+  assert.equal((await decide(active.id)).status, 200);
+  assert.equal((await send(citizen.cookie)).status, 201);
+  assert.equal((await (await read("/connections", lawyer.cookie)).json()).length, 2);
+  const revoked = await request("/verification/lawyer/" + lawyer.id + "/review", {
+    status: "revoked", expectedRevision: profile.verification_reviewed_at.toISOString(),
+    evidenceType: "state_council_confirmation", evidenceReference: "Synthetic CI evidence",
+    note: "Synthetic revocation",
+  }, staff.cookie);
+  assert.equal(revoked.status, 200);
+  assert.deepEqual(await (await read("/connections", lawyer.cookie)).json(), []);
+  assert.equal((await decide(waiting.id)).status, 403);
+  assert.equal((await read(thread, lawyer.cookie)).status, 403);
+  assert.equal((await read(thread + "?page=latest", lawyer.cookie)).status, 403);
+  assert.equal((await send(lawyer.cookie)).status, 403);
+  assert.equal((await send(citizen.cookie)).status, 403);
+  const records = await (await read("/connections", citizen.cookie)).json();
+  assert.equal(records[0].messagingPaused, true);
+  assert.equal(records[0].lawyerProfile, null);
+  const history = await (await read(thread, citizen.cookie)).json();
+  assert.equal(history.length, 1);
+  assert.equal(history[0].content, "Synthetic question");
+  console.log("Revocation blocks existing lawyer sessions and new messages while preserving citizen history.");
 } finally {
   await db.end();
 }

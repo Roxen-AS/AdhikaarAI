@@ -49,7 +49,7 @@ export default function CitizenConnections() {
         <aside className={`flex flex-col border-r border-border bg-card flex-none transition-all ${selectedConn ? "hidden lg:flex w-64" : "w-full lg:w-72"}`}>
           <div className="p-4 border-b border-border">
             <h2 className="font-semibold">My Lawyers</h2>
-            {connectionList.data && <p className="text-xs text-muted-foreground mt-0.5">{connections.filter(c => c.status === "connected").length} active connections</p>}
+            {connectionList.data && <p className="text-xs text-muted-foreground mt-0.5">{connections.filter(c => c.status === "connected" && !c.messagingPaused).length} active connections</p>}
           </div>
           <ScrollArea className="flex-1">
             <div className="p-3 space-y-1">
@@ -72,7 +72,7 @@ export default function CitizenConnections() {
                     <p className="text-sm font-semibold truncate">{conn.otherUser.name}</p>
                     <div className="flex items-center gap-1 mt-0.5">
                       {statusIcon(conn.status)}
-                      <span className="text-xs text-muted-foreground">{statusLabel(conn.status)}</span>
+                      <span className="text-xs text-muted-foreground">{conn.messagingPaused ? "Messaging paused" : statusLabel(conn.status)}</span>
                     </div>
                   </div>
                   {conn.status === "connected" && <ChevronRight className="h-4 w-4 text-muted-foreground flex-shrink-0" />}
@@ -119,15 +119,21 @@ export default function CitizenConnections() {
               </div>
             </ScrollArea>
 
-            <div className="flex-none p-3 border-t border-border bg-background/80">
-              <div className="flex gap-2 max-w-2xl mx-auto">
-                <Input value={msgInput} onChange={e => setMsgInput(e.target.value)}
-                  onKeyDown={e => e.key === "Enter" && !e.shiftKey && sendMessage()}
-                  placeholder="Message your lawyer..." className="bg-input border-border flex-1" />
-                <Button size="icon" className="bg-primary text-primary-foreground hover:bg-primary/90" onClick={sendMessage} disabled={sendingMessage || !msgInput.trim()} aria-label="Send message"><Send className="h-4 w-4" /></Button>
+            {selectedConn.messagingPaused ? (
+              <p role="status" className="p-3 border-t border-border bg-background/80 text-center text-sm text-muted-foreground">
+                Messaging is paused because this lawyer’s verification is no longer active. You can still read your previous messages.
+              </p>
+            ) : (
+              <div className="flex-none p-3 border-t border-border bg-background/80">
+                <div className="flex gap-2 max-w-2xl mx-auto">
+                  <Input value={msgInput} onChange={e => setMsgInput(e.target.value)}
+                    onKeyDown={e => e.key === "Enter" && !e.shiftKey && sendMessage()}
+                    placeholder="Message your lawyer..." className="bg-input border-border flex-1" />
+                  <Button size="icon" className="bg-primary text-primary-foreground hover:bg-primary/90" onClick={sendMessage} disabled={sendingMessage || !msgInput.trim()} aria-label="Send message"><Send className="h-4 w-4" /></Button>
+                </div>
+                <p className="text-center text-xs text-muted-foreground/60 mt-1.5">Calls are not available yet. Contact details may be automatically filtered from messages.</p>
               </div>
-              <p className="text-center text-xs text-muted-foreground/60 mt-1.5">Calls are not available yet. Contact details may be automatically filtered from messages.</p>
-            </div>
+            )}
           </main>
         ) : (
           <main className="hidden lg:flex flex-1 items-center justify-center">

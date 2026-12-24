@@ -6,6 +6,11 @@ import { isLawyerDirectoryEnabled, sendLawyerDirectoryUnavailable } from "../lib
 
 const router: IRouter = Router();
 
+function currentEnrollment(lawyerId: number | typeof connections.lawyerId) {
+  return and(eq(lawyerProfiles.userId, lawyerId), eq(lawyerProfiles.verified, true),
+    eq(lawyerProfiles.verificationStatus, "verified"));
+}
+
 function requireAuth(req: any, res: any): boolean {
   if (!req.session?.userId) { res.status(401).json({ error: "Not authenticated" }); return false; }
   return true;
@@ -68,7 +73,7 @@ router.post("/connections", async (req, res): Promise<void> => {
     const result = await db.transaction(async (tx) => {
       // Serialize new requests with enrollment decisions on the same profile.
       const [eligibleLawyer] = await tx.select({ userId: lawyerProfiles.userId }).from(lawyerProfiles).where(
-        and(eq(lawyerProfiles.userId, lawyerId), eq(lawyerProfiles.verified, true))
+        currentEnrollment(lawyerId)
       ).for("update");
       if (!eligibleLawyer) return { kind: "unavailable" as const };
 
@@ -102,15 +107,19 @@ router.get("/connections", async (req, res): Promise<void> => {
     const rows = await db.select({
       ...getTableColumns(connections),
       otherUser: { id: users.id, name: users.name },
-      lawyerProfile: { userId: lawyerProfiles.userId, profilePicUrl: lawyerProfiles.profilePicUrl, consultationFee: lawyerProfiles.consultationFee },
+      lawyerProfile: { userId: lawyerProfiles.userId, verified: lawyerProfiles.verified, status: lawyerProfiles.verificationStatus, profilePicUrl: lawyerProfiles.profilePicUrl, consultationFee: lawyerProfiles.consultationFee },
     }).from(connections)
       .innerJoin(users, eq(users.id, isCitizen ? connections.lawyerId : connections.citizenId))
       .leftJoin(lawyerProfiles, and(eq(lawyerProfiles.userId, users.id), eq(connections.citizenId, userId)))
-      .where(eq(isCitizen ? connections.citizenId : connections.lawyerId, userId))
+      .where(and(
+        eq(isCitizen ? connections.citizenId : connections.lawyerId, userId),
+        isCitizen ? undefined : sql`exists (select 1 from ${lawyerProfiles} where ${currentEnrollment(connections.lawyerId)})`,
+      ))
       .orderBy(desc(connections.createdAt), desc(connections.id));
     res.json(rows.map(({ lawyerProfile, ...connection }) => ({
       ...connection,
-      lawyerProfile: lawyerProfile ? {
+      messagingPaused: isCitizen && (!lawyerProfile?.verified || lawyerProfile.status !== "verified"),
+      lawyerProfile: lawyerProfile?.verified && lawyerProfile.status === "verified" ? {
         profilePicUrl: lawyerProfile.profilePicUrl,
         consultationFee: lawyerProfile.consultationFee,
       } : null,
@@ -138,8 +147,15 @@ router.put("/connections/:id", async (req, res): Promise<void> => {
 
   try {
     const owned = and(eq(connections.id, id), eq(connections.lawyerId, req.session!.userId!));
-    const [updated] = await db.update(connections).set({ status })
-      .where(and(owned, eq(connections.status, "pending"))).returning();
+    const updated = await db.transaction(async (tx) => {
+      const [profile] = await tx.select({ id: lawyerProfiles.userId }).from(lawyerProfiles)
+        .where(currentEnrollment(req.session!.userId!)).for("share");
+      if (!profile) return null;
+      const [decision] = await tx.update(connections).set({ status })
+        .where(and(owned, eq(connections.status, "pending"))).returning();
+      return decision;
+    });
+    if (updated === null) { res.status(403).json({ error: "Current lawyer verification is required." }); return; }
     if (!updated) {
       const [existing] = await db.select({ id: connections.id }).from(connections).where(owned);
       if (!existing) { res.status(404).json({ error: "Connection not found" }); return; }
@@ -169,6 +185,13 @@ router.get("/connections/:id/messages", async (req, res): Promise<void> => {
     const [conn] = await db.select().from(connections).where(eq(connections.id, connId));
     if (!conn || (conn.citizenId !== userId && conn.lawyerId !== userId)) {
       res.status(403).json({ error: "Forbidden" }); return;
+    }
+
+    // Citizens retain access to their own records after a revocation.
+    if (conn.lawyerId === userId) {
+      const [profile] = await db.select({ id: lawyerProfiles.userId }).from(lawyerProfiles)
+        .where(currentEnrollment(userId));
+      if (!profile) { res.status(403).json({ error: "Current lawyer verification is required." }); return; }
     }
 
     if (paginated) {
@@ -228,9 +251,17 @@ router.post("/connections/:id/messages", async (req, res): Promise<void> => {
 
     const { content, flagged } = filterMessage(raw);
 
-    const [msg] = await db.insert(platformMessages).values({
-      connectionId: connId, senderId: userId, content, flagged,
-    }).returning();
+    // Serialize sends from either party with staff enrollment decisions.
+    const msg = await db.transaction(async (tx) => {
+      const [profile] = await tx.select({ id: lawyerProfiles.userId }).from(lawyerProfiles)
+        .where(currentEnrollment(conn.lawyerId)).for("share");
+      if (!profile) return null;
+      const [created] = await tx.insert(platformMessages).values({
+        connectionId: connId, senderId: userId, content, flagged,
+      }).returning();
+      return created;
+    });
+    if (!msg) { res.status(403).json({ error: "Messaging is paused until lawyer verification is restored." }); return; }
 
     res.status(201).json({ ...msg, filtered: flagged });
   } catch (err) {

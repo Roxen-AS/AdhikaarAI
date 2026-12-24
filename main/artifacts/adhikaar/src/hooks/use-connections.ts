@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 interface Connection {
   id: number;
   status: string;
+  messagingPaused?: boolean;
   note: string | null;
   otherUser: { id: number; name: string };
 }

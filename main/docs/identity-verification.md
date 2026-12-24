@@ -31,7 +31,7 @@ Section 17 of the Advocates Act assigns each State Bar Council the duty to prepa
 
 ## Release checklist
 
-Platform staff can look up an approved profile by account ID on the verification admin page and revoke approval with a reason and evidence reference. Use a reason suitable for sharing with the lawyer. Revocation removes the profile from discovery and blocks new connection requests. Existing connections remain available. The lawyer may resubmit their enrollment details for a new decision, and the review history records the revocation.
+Platform staff can look up an approved profile by account ID on the verification admin page and revoke approval with a reason and evidence reference. Use a reason suitable for sharing with the lawyer. Revocation removes the profile from discovery and blocks new connection requests. Revoked lawyers lose access to requests and message history. Messaging pauses for both parties, and citizens retain read access to their own history. A fresh approval restores access to existing connections. The lawyer may resubmit their enrollment details for a new decision, and the review history records the revocation.
 
 - [ ] Approved UIDAI route and provider scope documented; or Aadhaar verification remains unavailable.
 - [ ] Consent and alternative verification flow reviewed by Indian counsel.
