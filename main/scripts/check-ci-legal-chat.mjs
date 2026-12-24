@@ -150,7 +150,7 @@ try {
       "insert into user_legal_acceptances (user_id,document_type,document_version) values ($1,'terms',$2),($1,'privacy_notice',$3)",
       [user.id, LEGAL_DOCUMENT_VERSIONS.terms, LEGAL_DOCUMENT_VERSIONS.privacyNotice],
     );
-    if (role === "lawyer") await db.query("insert into lawyer_profiles (user_id,verified,verification_status) values ($1,true,'verified')", [user.id]);
+    if (role === "lawyer") await db.query("insert into lawyer_profiles (user_id,verified,verification_status,verification_reviewed_at) values ($1,true,'verified',now())", [user.id]);
     const login = await request("/auth/login", null, { email, password });
     assert.equal(login.status, 200);
     const cookie = login.headers.get("set-cookie")?.split(";")[0];
@@ -356,10 +356,25 @@ try {
   await json(path, 422, citizen.cookie, prompt("what is the"));
   await json(path, 422, citizen.cookie, prompt("-unrelatedword"));
   await usage(5);
-  const callsBeforeAbuse = modelCalls;
-  const fallbackCallsBeforeAbuse = fallbackCalls;
   await json(path, 400, citizen.cookie, prompt(" "));
   await json(path, 400, citizen.cookie, prompt("x".repeat(8001)));
+  const staffPath = "/openai/conversations/" + privateChat.id + "/messages";
+  beforeReply = async () => {
+    await db.query("update lawyer_profiles set verification_reviewed_at=now() where user_id=$1", [staff.id]);
+  };
+  const interrupted = await request(staffPath, staff.cookie, { ...prompt(marker), mode: "lawyer" });
+  assert.equal(interrupted.status, 200);
+  assert.match(await interrupted.text(), /source review changed/i);
+  beforeReply = undefined;
+  assert.deepEqual((await json("/openai/conversations/" + privateChat.id, 200, staff.cookie)).messages, []);
+  const callsBeforeAbuse = modelCalls;
+  const fallbackCallsBeforeAbuse = fallbackCalls;
+  assert.equal((await json(sourcePath, 200, staff.cookie)).reviewDue, true);
+  const previous = await json("/openai/conversations/" + conversation.id, 200, citizen.cookie);
+  assert.ok(previous.messages.find(message => message.role === "assistant").sources[0].reviewUnavailable);
+  await json(path, 422, citizen.cookie, prompt(marker));
+  await approve();
+  assert.equal((await json(sourcePath, 200, staff.cookie)).reviewDue, false);
   let attemptBlocked = false;
   for (let attempt = 0; attempt < 25; attempt++) {
     const response = await request(path, citizen.cookie, prompt("unlikelyunknown" + randomUUID().replaceAll("-", "")));

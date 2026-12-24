@@ -542,6 +542,8 @@ router.post("/openai/conversations/:id/messages", async (req, res): Promise<void
             eq(users.isPlatformAdmin, true),
             eq(users.role, "lawyer"),
             eq(lawyerProfiles.verified, true),
+            eq(lawyerProfiles.verificationStatus, "verified"),
+            sql`${legalSources.reviewedAt} >= ${lawyerProfiles.verificationReviewedAt}`,
           ))
           .for("share");
         const currentDigests = matchingReviewDigests(currentSources);

@@ -2,6 +2,10 @@
 
 This workflow is for internal source control. It does not certify that a legal answer is correct, establish that the source is up to date, or replace review by qualified Indian counsel.
 
+## Reviewer eligibility changes
+
+When a reviewer loses enrollment verification, their approvals stop supporting answers. A later enrollment approval requires a fresh source review for each affected text. The review queue marks those sources as **Review due**. A qualified reviewer must check the current official version and record a new approval. Prior conversation citations show that review is unavailable until the same material is eligible again.
+
 ## Before using it
 
 From the app workspace, run `node lib/db/src/ingest-starter-corpus.mjs --dry-run` to check all four bundled Acts without a database. With `DATABASE_URL` pointing to the migrated Neon staging database, run the same command without `--dry-run` to import BNS, BNSS, BSA, and the Consumer Protection Act as drafts. You can rerun the import after a partial failure. The importer recognizes the same source URL and text hash and leaves existing records in their current state.

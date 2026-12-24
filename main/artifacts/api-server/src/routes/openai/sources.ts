@@ -28,6 +28,8 @@ const reviewEligibility = (cutoff: "$1" | "$2", now: "$2" | "$3") => `
     and reviewer.is_platform_admin = true and reviewer.role = 'lawyer'
   join lawyer_profiles reviewer_profile on reviewer_profile.user_id = reviewer.id
     and reviewer_profile.verified = true
+    and reviewer_profile.verification_status = 'verified'
+    and ls.reviewed_at >= reviewer_profile.verification_reviewed_at
   where ls.status = 'active'
     and ls.reviewed_at > ${cutoff}::timestamptz
     and ls.reviewed_at <= ${now}::timestamptz

@@ -1,10 +1,18 @@
 import { Router, type IRouter } from "express";
-import { and, asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, isNotNull, sql, getTableColumns } from "drizzle-orm";
 import { db, legalSourceChunks, legalSourceReviews, legalSources, lawyerProfiles, users } from "@workspace/db";
 import { legalSourceReviewDigest, type LegalSourceReviewChunk, type LegalSourceReviewMaterial } from "../lib/legal-source-integrity";
 import { LEGAL_SOURCE_REVIEW_DAYS, legalSourceNeedsReview } from "../lib/legal-source-freshness";
 
 const router: IRouter = Router();
+
+// A new enrollment decision must never revive an earlier source approval.
+const reviewerCurrent = sql<boolean>`exists (
+  select 1 from users u join lawyer_profiles lp on lp.user_id = u.id
+  where u.id = ${legalSources.reviewedBy} and u.is_platform_admin and u.role = 'lawyer'
+    and lp.verified and lp.verification_status = 'verified'
+    and ${legalSources.reviewedAt} >= lp.verification_reviewed_at
+)`;
 
 async function requirePlatformAdmin(req: any, res: any): Promise<{ userId: number; qualifiedLawyer: boolean } | null> {
   const userId = req.session?.userId;
@@ -20,7 +28,7 @@ async function requirePlatformAdmin(req: any, res: any): Promise<{ userId: numbe
   }
   if (user.role !== "lawyer") return { userId, qualifiedLawyer: false };
   const [profile] = await db.select({ verified: lawyerProfiles.verified })
-    .from(lawyerProfiles).where(eq(lawyerProfiles.userId, userId));
+    .from(lawyerProfiles).where(and(eq(lawyerProfiles.userId, userId), eq(lawyerProfiles.verificationStatus, "verified"), isNotNull(lawyerProfiles.verificationReviewedAt)));
   return { userId, qualifiedLawyer: profile?.verified === true };
 }
 
@@ -57,6 +65,7 @@ router.get("/legal-sources", async (req, res): Promise<void> => {
       status: legalSources.status,
       reviewedAt: legalSources.reviewedAt,
       reviewNote: legalSources.reviewNote,
+      reviewerCurrent,
       chunkCount: db.$count(legalSourceChunks, eq(legalSourceChunks.sourceId, legalSources.id)),
     }).from(legalSources).orderBy(desc(legalSources.createdAt));
     res.setHeader("Cache-Control", "no-store");
@@ -65,7 +74,7 @@ router.get("/legal-sources", async (req, res): Promise<void> => {
       qualifiedLawyer: reviewer.qualifiedLawyer,
       sources: sources.map((source) => ({
         ...source,
-        reviewDue: source.status === "active" && legalSourceNeedsReview(source.reviewedAt, now),
+        reviewDue: source.status === "active" && (!source.reviewerCurrent || legalSourceNeedsReview(source.reviewedAt, now)),
       })),
     });
   } catch (err) {
@@ -81,7 +90,7 @@ router.get("/legal-sources/:id", async (req, res): Promise<void> => {
   if (!sourceId) { res.status(400).json({ error: "Invalid legal source ID." }); return; }
 
   try {
-    const [source] = await db.select().from(legalSources).where(eq(legalSources.id, sourceId));
+    const [source] = await db.select({ ...getTableColumns(legalSources), reviewerCurrent }).from(legalSources).where(eq(legalSources.id, sourceId));
     if (!source) { res.status(404).json({ error: "Legal source not found." }); return; }
     const chunks = await db.select({
       ordinal: legalSourceChunks.ordinal,
@@ -116,7 +125,7 @@ router.get("/legal-sources/:id", async (req, res): Promise<void> => {
       chunks,
       currentDigest,
       integrityMatches: source.reviewedContentSha256 === currentDigest,
-      reviewDue: source.status === "active" && legalSourceNeedsReview(source.reviewedAt),
+      reviewDue: source.status === "active" && (!source.reviewerCurrent || legalSourceNeedsReview(source.reviewedAt)),
       reviewWindowDays: LEGAL_SOURCE_REVIEW_DAYS,
       qualifiedLawyer: reviewer.qualifiedLawyer,
       history,
@@ -182,7 +191,9 @@ router.post("/legal-sources/:id/review", async (req, res): Promise<void> => {
             eq(users.isPlatformAdmin, true),
             eq(users.role, "lawyer"),
             eq(lawyerProfiles.verified, true),
-          ));
+            eq(lawyerProfiles.verificationStatus, "verified"),
+            isNotNull(lawyerProfiles.verificationReviewedAt),
+          )).for("share");
         if (!qualifiedReviewer) return { kind: "ineligible" as const };
       }
       const currentDigest = legalSourceReviewDigest({
