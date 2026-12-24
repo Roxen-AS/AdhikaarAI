@@ -11,6 +11,30 @@
   </head>
   <body>
     <div id="root"></div>
+    <script>
+      // During a rolling deploy the HTML and entry module may come from different releases.
+      if (location.protocol === "https:" && location.hostname !== "localhost") {
+        window.addEventListener("error", function (event) {
+          const script = event.target;
+          if (!(script instanceof HTMLScriptElement) || script.type !== "module"
+            || !script.src || new URL(script.src).origin !== location.origin) return;
+          const key = "adhikaar-entry-retry";
+          try {
+            const last = Number(sessionStorage.getItem(key) || 0);
+            if (Date.now() - last > 60000) {
+              sessionStorage.setItem(key, String(Date.now()));
+              location.reload();
+              return;
+            }
+          } catch { /* Storage may be restricted in private browsing. */ }
+          const root = document.getElementById("root");
+          if (root && !root.hasChildNodes()) {
+            root.setAttribute("role", "alert");
+            root.textContent = "Adhikaar.AI could not load. Refresh this page in a moment to try again.";
+          }
+        }, true);
+      }
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

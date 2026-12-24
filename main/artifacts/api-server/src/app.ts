@@ -168,11 +168,18 @@ if (process.env["SERVE_WEB_APP"] === "true") {
   if (!existsSync(indexFile)) {
     throw new Error("Web build not found. Build @workspace/adhikaar before starting with SERVE_WEB_APP=true.");
   }
-  app.use(express.static(webRoot, { index: false, maxAge: "1y", immutable: true }));
+  // Only fingerprinted Vite assets are safe to reuse across releases.
+  app.use("/assets", express.static(path.join(webRoot, "assets"), { index: false, maxAge: "1y", immutable: true }));
   app.use("/assets", (_req, res) => {
     res.setHeader("Cache-Control", "no-store");
     res.sendStatus(404);
   });
+  app.use(express.static(webRoot, {
+    index: false,
+    setHeaders(res, file) {
+      res.setHeader("Cache-Control", file.endsWith(".html") ? "no-store" : "no-cache");
+    },
+  }));
   app.get(/.*/, (req, res, next) => {
     if (req.path === "/api" || req.path.startsWith("/api/")) {
       next();

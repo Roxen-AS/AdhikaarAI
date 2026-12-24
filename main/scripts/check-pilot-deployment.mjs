@@ -66,9 +66,10 @@ async function request(path, options) {
 const home = await request("/");
 assert.equal(home.status, 200, "Homepage status");
 assert.match(home.headers.get("content-type") ?? "", /^text\/html\b/i);
+assert.match(home.headers.get("cache-control") ?? "", /\bno-store\b/i, "Homepage must not be stored");
 const html = await home.text();
 assert.match(html, /<title>[^<]*Adhikaar\.AI/i, "Homepage title");
-for (const path of ["/auth", "/verify-email", "/reset-password", "/delete-account"]) {
+for (const path of ["/index.html", "/auth", "/verify-email", "/reset-password", "/delete-account"]) {
   const page = await request(path);
   assert.equal(page.status, 200, `${path} status`);
   assert.match(page.headers.get("cache-control") ?? "", /\bno-store\b/i, `${path} shell must not be stored`);
@@ -80,6 +81,7 @@ assert.ok(entry && new URL(entry, origin).origin === origin.origin, "Same-origin
 const bundle = await request(entry);
 assert.equal(bundle.status, 200, "JavaScript entry status");
 assert.match(bundle.headers.get("content-type") ?? "", /javascript/i);
+assert.match(bundle.headers.get("cache-control") ?? "", /\bimmutable\b/i, "Versioned JavaScript must be cacheable");
 await bundle.body?.cancel();
 console.log("Homepage, account routes, and JavaScript entry are served.");
 
