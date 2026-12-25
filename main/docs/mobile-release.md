@@ -12,6 +12,12 @@ The API allows the native origins `https://localhost` (Capacitor Android) and `c
 
 iOS uses `WKWebView`, where third-party cookie behavior needs explicit validation. Capacitor's iOS cookie guidance recommends allowlisting the API hostname for better cookie support; the domain list is limited to 10 entries. `mobile:sync` configures the deployed API hostname automatically from `VITE_API_BASE_URL`. This does not replace device testing. Before release, install on a physical iPhone, sign in, force-quit and reopen the app, confirm `/api/auth/me` still recognizes the session, send a legal AI question, and confirm logout removes access. If the cookie session does not persist and travel reliably, implement native token-based authentication before submitting; do not ship based only on a successful browser build.
 
+## App switcher privacy
+
+Android uses FLAG_SECURE on the main window. This also blocks ordinary screenshots and screen recordings throughout the app. iOS covers the app while it is inactive. For release QA, use synthetic data, open a conversation, switch to Recents or the app switcher, and check that the card reveals no content. Resume the app and confirm that the conversation and input controls work. Repeat on a physical device for each platform.
+
+On the Android 16 emulator (API 36), the previous task snapshot setting exposed the sign-in form. The secure window produced a blank preview with the app icon. Returning to the app restored the sign-in form and password recovery control.
+
 ## Before store submission
 
 Use the deployed HTTPS `/delete-account` page as the account deletion link in Play Console. Verify it while signed out, then sign in with a disposable staging account and complete deletion from Account & privacy. Verify that the published privacy mailbox is monitored for users who cannot sign in. [Google Play account deletion requirements](https://support.google.com/googleplay/android-developer/answer/13327111?hl=en)
