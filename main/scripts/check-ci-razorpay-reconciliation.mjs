@@ -97,7 +97,13 @@ try {
   let postStarted;
   const startedPost = new Promise(resolve => { postStarted = resolve; });
   const releasedPost = new Promise(resolve => { releasePost = resolve; });
+  let providerRecord;
   const checkoutFetch = async (target, options) => {
+    if (options.method === "GET") {
+      assert.equal(target, "https://api.razorpay.com/v1/subscriptions/sub_checkout" + suffix);
+      assert.equal(options.redirect, "error");
+      return Response.json(providerRecord);
+    }
     if (options.method !== "POST") return Response.json({ id: "plan_checkout0", entity: "plan", period: "monthly", interval: 1, item: { currency: "INR", amount } });
     posts++;
     const body = JSON.parse(options.body);
@@ -107,7 +113,8 @@ try {
     assert.equal(body.total_count, 12);
     postStarted();
     await releasedPost;
-    return Response.json({ id: "sub_checkout" + suffix, entity: "subscription", plan_id: body.plan_id, status: "created", quantity: 1, total_count: 12, notes: body.notes, short_url: "https://rzp.io/rzp/fixture" });
+    providerRecord = { id: "sub_checkout" + suffix, entity: "subscription", plan_id: body.plan_id, status: "created", quantity: 1, total_count: 12, notes: body.notes, short_url: "https://rzp.io/rzp/fixture", paid_count: 0 };
+    return Response.json(providerRecord);
   };
   assert.equal((await createSandboxCheckout(userId, "pro", amount, checkoutEnv, checkoutFetch)).status, "forbidden");
   assert.equal((await createSandboxCheckout(checkoutUserId, "pro", amount, { ...checkoutEnv, RAZORPAY_KEY_ID: "rzp_live_fixture" }, checkoutFetch)).status, "unavailable");
@@ -133,6 +140,21 @@ try {
   assert.equal((await sandboxCheckoutStatus(checkoutUserId)).linkAvailable, false);
   assert.equal((await retryCheckout()).status, "review_required");
   await pool.query("update razorpay_checkout_attempts set expires_at=$1 where user_id=$2", [result.expiresAt, checkoutUserId]);
+  const resumeWith = handler => createSandboxCheckout(checkoutUserId, "pro", amount, checkoutEnv,
+    (target, options) => options.method === "GET" ? handler() : checkoutFetch(target, options));
+  assert.equal((await resumeWith(() => new Response(null, { status: 503 }))).status, "unavailable");
+  assert.equal((await resumeWith(() => Response.json({ ...providerRecord, id: "sub_unrelated" }))).status, "review_required");
+  assert.equal((await resumeWith(async () => {
+    await pool.query("update razorpay_checkout_attempts set expires_at=now()-interval '1 second' where user_id=$1", [checkoutUserId]);
+    return Response.json(providerRecord);
+  })).status, "review_required");
+  await pool.query("update razorpay_checkout_attempts set expires_at=$1 where user_id=$2", [result.expiresAt, checkoutUserId]);
+  assert.equal((await retryCheckout()).status, "ready");
+  assert.equal((await resumeWith(() => Response.json({ ...providerRecord, status: "authenticated" }))).status, "review_required");
+  assert.equal((await sandboxCheckoutStatus(checkoutUserId)).linkAvailable, false);
+  assert.equal((await retryCheckout()).status, "review_required");
+  assert.equal(posts, 1);
+  console.log("Checkout resume passed: unavailable provider, mismatched binding, expiry during lookup and authorization before webhook.");
   const reconcileCheckout = async () => {
     await pool.query("update razorpay_subscriptions set reconcile_after='1999-01-01' where subscription_id=$1", [result.subscriptionId]);
     const provider = providerFixture(result.subscriptionId, "plan_checkout0");
@@ -177,9 +199,20 @@ try {
   const newCheckout = await createSandboxCheckout(checkoutUserId, "pro", amount, checkoutEnv, async (target, options) => {
     if (options.method !== "POST") return checkoutFetch(target, options);
     const body = JSON.parse(options.body);
-    return Response.json({ id: "sub_next" + suffix, entity: "subscription", plan_id: body.plan_id, status: "created", quantity: 1, total_count: 12, notes: body.notes, short_url: "https://rzp.io/rzp/fixture2" });
+    return Response.json({ id: "sub_next" + suffix, entity: "subscription", plan_id: body.plan_id, status: "created", quantity: 1, total_count: 12, notes: body.notes, paid_count: 0, short_url: "https://rzp.io/rzp/fixture2" });
   });
   assert.equal(newCheckout.status, "ready");
+  const nextId = newCheckout.subscriptionId;
+  const nextAttempt = await sandboxCheckoutStatus(checkoutUserId);
+  const paidBeforeWebhook = await createSandboxCheckout(checkoutUserId, "pro", amount, checkoutEnv, async (target, options) => {
+    assert.notEqual(options.method, "POST");
+    if (options.method !== "GET") return checkoutFetch(target, options);
+    assert.equal(target, "https://api.razorpay.com/v1/subscriptions/" + nextId);
+    return Response.json({ ...providerRecord, id: nextId, notes: { adhikaar_attempt: nextAttempt.attemptId },
+      short_url: newCheckout.checkoutUrl, status: "created", paid_count: 1 });
+  });
+  assert.equal(paidBeforeWebhook.status, "review_required");
+  assert.equal((await sandboxCheckoutStatus(checkoutUserId)).linkAvailable, false);
   console.log("Sandbox cancellation passed: account ownership, test keys, retry after lost response, durable cancellation and a new test checkout.");
   const { rows: [failedUser] } = await pool.query("insert into users(email,name,role,password_hash,is_platform_admin) values ($1,'Failure fixture','citizen','fixture',true) returning id", [suffix + "@failure.example.test"]);
   failedUserId = failedUser.id;

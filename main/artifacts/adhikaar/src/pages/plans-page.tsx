@@ -107,6 +107,20 @@ export default function PlansPage() {
       window.removeEventListener("focus", refreshTime);
     };
   }, [expiresAt]);
+  // After leaving the tab, require a new provider check before displaying a link.
+  useEffect(() => {
+    if (!checkout) return;
+    const discardLink = () => setCheckout(null);
+    const onVisibility = () => { if (document.hidden) discardLink(); };
+    onVisibility();
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("pagehide", discardLink);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("pagehide", discardLink);
+    };
+  }, [checkout]);
+
   const canResume = sandboxCheckout?.linkAvailable === true && expiresAt > now && !sandboxCheckout.verifiedPeriodEnd;
   const checkoutUrl = canResume && checkout && checkout.subscriptionId === sandboxCheckout.subscriptionId
     && checkout.expiresAt === expiresAt && !cancelSandbox.isPending && !cancelSandbox.isError
@@ -247,7 +261,19 @@ export default function PlansPage() {
                   {cancelSandbox.isSuccess && <p role="status" className="text-sm text-primary">Test subscription cancelled.</p>}
                   {sandbox.isPending && <p role="status" className="text-sm text-muted-foreground">Preparing test checkout…</p>}
                   {sandbox.isError && <p role="alert" className="text-sm text-destructive">{sandbox.error.message}</p>}
-                  {checkoutUrl && <a href={checkoutUrl} onClick={event => { if (Date.now() >= expiresAt) { event.preventDefault(); setCheckout(null); setNow(Date.now()); } }} target="_blank" rel="noopener noreferrer" className="inline-flex text-sm font-medium text-primary underline">Open Razorpay test checkout</a>}
+                  {checkoutUrl && (
+                    <a href={checkoutUrl} target="_blank" rel="noopener noreferrer"
+                      onClick={event => {
+                        if (Date.now() >= expiresAt) {
+                          event.preventDefault();
+                          setNow(Date.now());
+                        }
+                        setCheckout(null);
+                      }}
+                      className="inline-flex text-sm font-medium text-primary underline">
+                      Open Razorpay test checkout
+                    </a>
+                  )}
                 </section>
               )}
               <p className="rounded-xl border border-border/60 bg-card/40 p-4 text-center text-xs leading-5 text-muted-foreground">{data.upgradeMessage} Prices and billing terms will be shown before purchase. Search filters and years in practice determine the order.</p>

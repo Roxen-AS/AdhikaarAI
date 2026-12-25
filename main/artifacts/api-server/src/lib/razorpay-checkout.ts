@@ -4,6 +4,24 @@ import { db, razorpayCheckoutAttempts, razorpaySubscriptions, users } from "@wor
 import { matchesRazorpayPlan, readRazorpayPlans, type RazorpayPlan } from "./razorpay-billing";
 
 const cycleCount = 12;
+const hostedLink = /^https:\/\/rzp\.io\/[A-Za-z0-9/_-]+$/;
+
+interface ProviderSubscription {
+  id?: unknown;
+  entity?: unknown;
+  plan_id?: unknown;
+  status?: unknown;
+  quantity?: unknown;
+  paid_count?: unknown;
+  total_count?: unknown;
+  notes?: { adhikaar_attempt?: unknown };
+  short_url?: unknown;
+}
+
+function matchesAttempt(remote: ProviderSubscription | null, planId: string, attemptId: string) {
+  return remote?.entity === "subscription" && remote.plan_id === planId && remote.quantity === 1 &&
+    remote.total_count === cycleCount && remote.notes?.adhikaar_attempt === attemptId;
+}
 
 export function sandboxCheckoutPlans(env: NodeJS.ProcessEnv): RazorpayPlan[] | null {
   if (env.RAZORPAY_SANDBOX_CHECKOUT_ENABLED !== "true" || env.RAZORPAY_RECONCILIATION_ENABLED !== "true" ||
@@ -34,22 +52,8 @@ export async function createSandboxCheckout(userId: number, tier: "pro" | "max" 
     if (existing) {
       if (existing.planId === plan.id && existing.amountPaise === plan.amountPaise && existing.tier === tier
           && existing.checkoutUrl && existing.subscriptionId && existing.expiresAt > new Date()) {
-        // A reservation survives payment for reconciliation and cancellation. Never
-        // offer a payment link again after the bound period has been verified.
-        const [reusable] = await tx.select({ id: razorpaySubscriptions.subscriptionId })
-          .from(razorpaySubscriptions).where(and(
-            eq(razorpaySubscriptions.userId, userId),
-            eq(razorpaySubscriptions.subscriptionId, existing.subscriptionId),
-            eq(razorpaySubscriptions.mode, "test"),
-            eq(razorpaySubscriptions.role, plan.role),
-            eq(razorpaySubscriptions.planId, plan.id),
-            eq(razorpaySubscriptions.tier, tier),
-            eq(razorpaySubscriptions.amountPaise, plan.amountPaise),
-            isNull(razorpaySubscriptions.cancelledAt),
-            isNull(razorpaySubscriptions.verifiedPaymentId),
-            isNull(razorpaySubscriptions.verifiedPeriodEnd),
-          )).for("share");
-        if (reusable) return { status: "ready", checkoutUrl: existing.checkoutUrl, subscriptionId: existing.subscriptionId, expiresAt: existing.expiresAt } as const;
+        return { status: "resume", subscriptionId: existing.subscriptionId, id: existing.attemptId,
+          checkoutUrl: existing.checkoutUrl, expiresAt: existing.expiresAt } as const;
       }
       return { status: "review_required" } as const;
     }
@@ -59,6 +63,44 @@ export async function createSandboxCheckout(userId: number, tier: "pro" | "max" 
     await tx.insert(razorpayCheckoutAttempts).values({ userId, attemptId, planId: plan.id, tier, amountPaise: plan.amountPaise, expiresAt });
     return { status: "reserved" } as const;
   });
+  if (reserved.status === "resume") {
+    // A webhook may still be in transit. Read the exact binding outside the
+    // transaction, then recheck local eligibility after the network round trip.
+    const { subscriptionId, checkoutUrl } = reserved;
+    if (!/^sub_[A-Za-z0-9]{1,96}$/.test(subscriptionId)) return { status: "review_required" } as const;
+    const lookup = await request("https://api.razorpay.com/v1/subscriptions/" + subscriptionId, {
+      method: "GET", headers, redirect: "error", signal: AbortSignal.timeout(15_000),
+    });
+    if (!lookup.ok) return { status: "unavailable" } as const;
+    const remote = await lookup.json() as ProviderSubscription | null;
+    if (!remote || remote.id !== subscriptionId || !matchesAttempt(remote, plan.id, reserved.id)) {
+      return { status: "review_required" } as const;
+    }
+    if (remote.status !== "created" || remote.paid_count !== 0 || remote.short_url !== checkoutUrl ||
+        !hostedLink.test(checkoutUrl)) {
+      await db.update(razorpayCheckoutAttempts).set({ checkoutUrl: null }).where(and(
+        eq(razorpayCheckoutAttempts.userId, userId), eq(razorpayCheckoutAttempts.attemptId, reserved.id),
+        eq(razorpayCheckoutAttempts.subscriptionId, subscriptionId),
+      ));
+      return { status: "review_required" } as const;
+    }
+    const [eligible] = await db.select({ expiresAt: razorpayCheckoutAttempts.expiresAt })
+      .from(razorpayCheckoutAttempts)
+      .innerJoin(users, eq(users.id, razorpayCheckoutAttempts.userId))
+      .innerJoin(razorpaySubscriptions, eq(razorpaySubscriptions.subscriptionId, razorpayCheckoutAttempts.subscriptionId))
+      .where(and(
+        eq(users.id, userId), eq(users.isPlatformAdmin, true), eq(users.role, plan.role),
+        eq(razorpayCheckoutAttempts.attemptId, reserved.id), eq(razorpayCheckoutAttempts.checkoutUrl, checkoutUrl),
+        sql`${razorpayCheckoutAttempts.expiresAt} > clock_timestamp()`,
+        eq(razorpaySubscriptions.userId, userId), eq(razorpaySubscriptions.subscriptionId, subscriptionId),
+        eq(razorpaySubscriptions.mode, "test"), eq(razorpaySubscriptions.role, plan.role),
+        eq(razorpaySubscriptions.planId, plan.id), eq(razorpaySubscriptions.tier, tier),
+        eq(razorpaySubscriptions.amountPaise, plan.amountPaise), isNull(razorpaySubscriptions.cancelledAt),
+        isNull(razorpaySubscriptions.verifiedPaymentId), isNull(razorpaySubscriptions.verifiedPeriodEnd),
+      ));
+    if (!eligible) return { status: "review_required" } as const;
+    return { status: "ready", checkoutUrl, subscriptionId, expiresAt: eligible.expiresAt } as const;
+  }
   if (reserved.status !== "reserved") return reserved;
 
   const created = await request("https://api.razorpay.com/v1/subscriptions", {
@@ -67,12 +109,11 @@ export async function createSandboxCheckout(userId: number, tier: "pro" | "max" 
       expire_by: expiresAt.getTime() / 1000, notes: { adhikaar_attempt: attemptId } }),
   });
   if (!created.ok) return { status: "review_required" } as const;
-  const subscription = await created.json() as { id?: unknown; entity?: unknown; plan_id?: unknown; status?: unknown; quantity?: unknown; total_count?: unknown; notes?: { adhikaar_attempt?: unknown }; short_url?: unknown } | null;
+  const subscription = await created.json() as ProviderSubscription | null;
   const checkoutUrl = subscription?.short_url;
-  // Only provider-hosted HTTPS links from the authenticated create response may be returned.
-  if (!subscription || subscription.entity !== "subscription" || typeof subscription.id !== "string" || !/^sub_[A-Za-z0-9]{1,96}$/.test(subscription.id) ||
-      subscription.plan_id !== plan.id || subscription.status !== "created" || subscription.quantity !== 1 || subscription.total_count !== cycleCount ||
-      subscription.notes?.adhikaar_attempt !== attemptId || typeof checkoutUrl !== "string" || !/^https:\/\/rzp\.io\/[A-Za-z0-9/_-]+$/.test(checkoutUrl)) {
+  if (!subscription || typeof subscription.id !== "string" || !/^sub_[A-Za-z0-9]{1,96}$/.test(subscription.id) ||
+      !matchesAttempt(subscription, plan.id, attemptId) || subscription.status !== "created" || subscription.paid_count !== 0 ||
+      typeof checkoutUrl !== "string" || !hostedLink.test(checkoutUrl)) {
     return { status: "review_required" } as const;
   }
   const subscriptionId = subscription.id;
@@ -104,12 +145,8 @@ export async function recoverSandboxCheckout(userId: number, subscriptionId: str
     method: "GET", headers, redirect: "error", signal: AbortSignal.timeout(15_000),
   });
   if (!response.ok) return "review_required";
-  const remote = await response.json() as {
-    id?: unknown; entity?: unknown; plan_id?: unknown; quantity?: unknown;
-    total_count?: unknown; notes?: { adhikaar_attempt?: unknown };
-  } | null;
-  if (remote?.entity !== "subscription" || remote.id !== subscriptionId || remote.plan_id !== plan.id ||
-      remote.quantity !== 1 || remote.total_count !== cycleCount || remote.notes?.adhikaar_attempt !== attempt.attemptId) {
+  const remote = await response.json() as ProviderSubscription | null;
+  if (!remote || remote.id !== subscriptionId || !matchesAttempt(remote, plan.id, attempt.attemptId)) {
     return "review_required";
   }
   return db.transaction(async tx => {
