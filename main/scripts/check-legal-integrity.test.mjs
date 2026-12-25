@@ -1,3 +1,4 @@
+import { contactEmailLink, isProductionContactAddress } from "../lib/api-zod/src/contact-email.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { reviewedModelBaseUrl } from "../artifacts/api-server/src/lib/ai-provider-url.ts";
@@ -82,4 +83,19 @@ test("model endpoints require HTTPS in production and reject embedded credential
     "https://provider.example/v1#fragment", "not a url", undefined,
   ]) assert.equal(reviewedModelBaseUrl(input, true), null);
   assert.equal(reviewedModelBaseUrl("http://provider.example/v1", false), null);
+});
+
+
+
+test("published contact links and production mailbox checks agree", () => {
+  for (const address of [
+    "privacy@adhikaar.example", "help@foo.example.com", "user@local.invalid", "x@local.test",
+    "abc..def@company.in", "support@-company.in", "support@company..in", "help@domain.in?subject=data",
+    "help@company.in\r\nBcc:other@company.in", "a".repeat(65) + "@company.in",
+  ]) {
+    assert.equal(isProductionContactAddress(address), false, address);
+    assert.equal(contactEmailLink(address), undefined, address);
+  }
+  assert.equal(isProductionContactAddress("help+pilot@support.company.in"), true);
+  assert.equal(contactEmailLink("help+pilot@support.company.in"), "mailto:help%2Bpilot@support.company.in");
 });

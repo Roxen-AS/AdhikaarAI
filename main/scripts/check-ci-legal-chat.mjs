@@ -80,7 +80,7 @@ try {
   api = spawn(process.execPath, ["--import", "data:text/javascript," + encodeURIComponent(mailStub), "artifacts/api-server/dist/index.mjs"], {
     stdio: ["inherit", "inherit", "inherit", "ipc"],
     env: {
-      ...process.env, RESEND_API_KEY: "fixture-only", AUTH_EMAIL_FROM: "pilot@pilot.invalid", AUTH_PUBLIC_URL: "https://pilot.invalid",
+      ...process.env, RESEND_API_KEY: "fixture-only", AUTH_EMAIL_FROM: "pilot@adhikaar-ci.in", AUTH_PUBLIC_URL: "https://pilot.invalid",
       PORT: String(port), NODE_ENV: "production",
       SESSION_SECRET: "synthetic-ci-legal-chat", RENDER_EXTERNAL_HOSTNAME: "pilot.invalid",
       AI_PROVIDER_PRIVACY_REVIEWED: "true", AI_FALLBACK_PRIVACY_REVIEWED: "true",

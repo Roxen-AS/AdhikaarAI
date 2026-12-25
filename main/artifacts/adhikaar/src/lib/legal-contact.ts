@@ -1,3 +1,6 @@
+import { contactEmailLink } from "@workspace/api-zod";
+export { contactEmailLink };
+
 /** Public operator and contact details are supplied when building the web or native UI. */
 export const legalContact = {
   brandName: "Adhikaar.AI",
@@ -11,16 +14,6 @@ export const legalContact = {
   privacyEmail: import.meta.env.VITE_LEGAL_PRIVACY_EMAIL?.trim() || "privacy@adhikaar.example",
   lastUpdated: "9 December 2026",
 } as const;
-
-export function contactEmailLink(address: string): string | undefined {
-  if (!/^[a-z0-9._+%-]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(address)
-    || /\.(?:example|invalid|test|localhost)$/i.test(address)
-    || /@(?:[^@]+\.)?example\.(?:com|net|org)$/i.test(address)) {
-    return undefined;
-  }
-  const [local, domain] = address.split("@");
-  return `mailto:${encodeURIComponent(local)}@${domain}`;
-}
 
 export const hasSupportContact = Boolean(
   contactEmailLink(legalContact.supportEmail) || contactEmailLink(legalContact.grievanceEmail),

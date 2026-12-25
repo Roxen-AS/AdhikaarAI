@@ -1,11 +1,8 @@
+import { isProductionContactAddress } from "@workspace/api-zod";
+export { isProductionContactAddress };
+
 const RESEND_EMAILS_API = "https://api.resend.com/emails";
 const emailPattern = /^[^\s@<>,]+@[^\s@<>,]+\.[^\s@<>,]+$/;
-
-export function isProductionContactAddress(address: string): boolean {
-  return emailPattern.test(address)
-    && !/\.(?:example|invalid|test|localhost)$/i.test(address)
-    && !/@(?:[^@]+\.)?example\.(?:com|net|org)$/i.test(address);
-}
 
 export function supportInboxAddress(): string | undefined {
   const address = process.env.SUPPORT_INBOX_EMAIL?.trim();
@@ -27,7 +24,7 @@ export function isAuthEmailConfigured(): boolean {
   if (process.env.NODE_ENV !== "production") {
     return parsed.protocol === "https:" || (parsed.protocol === "http:" && parsed.hostname === "localhost");
   }
-  if (senderAddress.toLowerCase().endsWith("@resend.dev") || parsed.protocol !== "https:" || parsed.pathname !== "/") return false;
+  if (!isProductionContactAddress(senderAddress) || senderAddress.toLowerCase().endsWith("@resend.dev") || parsed.protocol !== "https:" || parsed.pathname !== "/") return false;
   const origins = (process.env.CORS_ALLOWED_ORIGINS ?? "").split(",").map((origin) => origin.trim());
   if (process.env.RENDER_EXTERNAL_HOSTNAME) origins.push(`https://${process.env.RENDER_EXTERNAL_HOSTNAME}`);
   return origins.includes(parsed.origin);
