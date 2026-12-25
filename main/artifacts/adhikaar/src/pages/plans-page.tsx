@@ -14,7 +14,7 @@ interface PlanData {
   lawyersPerSearch: number | null;
   plans: Array<{ tier: PlanTier; monthlyAiRequests: number; lawyersPerSearch: number; amountPaise: number }>;
   lawyerDirectoryAvailable?: boolean;
-  sandboxCheckout?: { linkAvailable: boolean; tier: string; amountPaise: number; subscriptionId: string | null; expiresAt: string; verifiedPeriodEnd: string | null; reconciledAt: string | null } | null;
+  sandboxCheckout?: { attemptId: string; linkAvailable: boolean; tier: string; amountPaise: number; subscriptionId: string | null; expiresAt: string; verifiedPeriodEnd: string | null; reconciledAt: string | null } | null;
   sandboxPlans?: Array<{ tier: "pro" | "max" | "ultra"; amountPaise: number }>;
   upgradeAvailable: boolean;
   upgradeMessage: string;
@@ -70,6 +70,22 @@ export default function PlansPage() {
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "Cancellation could not be confirmed.");
+    },
+    onMutate: () => setCheckout(null),
+    onSettled: async () => {
+      sandbox.reset();
+      await plans.refetch({ cancelRefetch: true });
+    },
+  });
+
+  const recoverSandbox = useMutation({
+    mutationFn: async (subscriptionId: string) => {
+      const response = await fetch("/api/plans/sandbox-recover", {
+        method: "POST", credentials: "include", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ subscriptionId }),
+      });
+      const result = await response.json();
+      if (!response.ok || result.status !== "linked") throw new Error(result.error || "Test subscription could not be verified.");
     },
     onMutate: () => setCheckout(null),
     onSettled: async () => {
@@ -205,10 +221,29 @@ export default function PlansPage() {
                           if (window.confirm("Cancel this Razorpay test subscription?")) cancelSandbox.mutate(sandboxCheckout.subscriptionId!);
                         }}>Cancel test subscription</Button>}
                       </div>
+                      {!sandboxCheckout.subscriptionId && sandboxPlans.length > 0 && (
+                        <form className="space-y-2" onSubmit={event => {
+                          event.preventDefault();
+                          const id = String(new FormData(event.currentTarget).get("subscriptionId") ?? "").trim();
+                          recoverSandbox.mutate(id);
+                        }}>
+                          <p>In Razorpay Test Mode, find the subscription whose adhikaar_attempt note matches this reference.</p>
+                          <code className="block select-all break-all text-xs">{sandboxCheckout.attemptId}</code>
+                          <label className="block" htmlFor="test-subscription">Razorpay test subscription ID</label>
+                          <input id="test-subscription" name="subscriptionId" required pattern="sub_[A-Za-z0-9]{1,96}"
+                            placeholder="sub_…" autoComplete="off" maxLength={100}
+                            className="w-full rounded-md border border-border bg-background px-3 py-2" />
+                          <Button type="submit" size="sm" variant="outline" disabled={recoverSandbox.isPending || sandbox.isPending}>
+                            {recoverSandbox.isPending ? "Checking Razorpay…" : "Verify and link test subscription"}
+                          </Button>
+                          {recoverSandbox.isError && <p role="alert" className="text-destructive">{recoverSandbox.error.message}</p>}
+                        </form>
+                      )}
                       {cancelSandbox.isError && <p role="alert" className="text-destructive">{cancelSandbox.error.message}</p>}
 
                     </div>
                   )}
+                  {recoverSandbox.isSuccess && sandboxCheckout?.subscriptionId && <p role="status" className="text-sm text-primary">Test subscription linked for payment checks. Your plan is unchanged.</p>}
                   {cancelSandbox.isSuccess && <p role="status" className="text-sm text-primary">Test subscription cancelled.</p>}
                   {sandbox.isPending && <p role="status" className="text-sm text-muted-foreground">Preparing test checkout…</p>}
                   {sandbox.isError && <p role="alert" className="text-sm text-destructive">{sandbox.error.message}</p>}

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { cancelSandboxCheckout, createSandboxCheckout, sandboxCheckoutStatus } from "../artifacts/api-server/src/lib/razorpay-checkout.ts";
+import { recoverSandboxCheckout, cancelSandboxCheckout, createSandboxCheckout, sandboxCheckoutStatus } from "../artifacts/api-server/src/lib/razorpay-checkout.ts";
 import { reconcileNextRazorpaySubscription } from "../artifacts/api-server/src/lib/razorpay-reconciliation.ts";
 import { pool } from "../lib/db/src/index.ts";
 
@@ -192,12 +192,48 @@ try {
   await assert.rejects(createSandboxCheckout(failedUserId, "pro", amount, checkoutEnv, ambiguousFetch), /connection lost/);
   assert.equal((await createSandboxCheckout(failedUserId, "pro", amount, checkoutEnv, ambiguousFetch)).status, "review_required");
   assert.equal(failedPosts, 1);
+  const orphan = await sandboxCheckoutStatus(failedUserId);
+  assert.equal(orphan.subscriptionId, null);
+  assert.equal(orphan.linkAvailable, false);
+  const remoteId = "sub_recover" + suffix;
+  const fixture = {
+    id: remoteId, entity: "subscription", plan_id: "plan_checkout0", status: "active",
+    quantity: 1, total_count: 12, notes: { adhikaar_attempt: orphan.attemptId },
+    short_url: "https://rzp.io/rzp/neverExposeOnRecovery",
+  };
+  let lookups = 0;
+  const readOnly = (record = fixture) => async (target, options) => {
+    lookups++;
+    assert.equal(options.method, "GET");
+    assert.equal(options.redirect, "error");
+    assert.equal(target, "https://api.razorpay.com/v1/subscriptions/" + remoteId);
+    return Response.json(record);
+  };
+  const recover = (overrides = {}) => recoverSandboxCheckout(failedUserId, remoteId, checkoutEnv, readOnly({ ...fixture, ...overrides }));
+  assert.equal(await recoverSandboxCheckout(userId, remoteId, checkoutEnv, readOnly()), "forbidden");
+  assert.equal(await recoverSandboxCheckout(failedUserId, remoteId, { ...checkoutEnv, RAZORPAY_KEY_ID: "rzp_live_fixture" }, readOnly()), "unavailable");
+  assert.equal(await recoverSandboxCheckout(failedUserId, "../subscriptions", checkoutEnv, readOnly()), "unavailable");
+  assert.equal(lookups, 0);
+  for (const mismatch of [{ notes: {} }, { notes: { adhikaar_attempt: randomUUID() } }, { plan_id: "plan_other" }, { quantity: 2 }, { total_count: 1 }, { id: "sub_other" }]) {
+    assert.equal(await recover(mismatch), "review_required");
+    assert.equal((await sandboxCheckoutStatus(failedUserId)).subscriptionId, null);
+  }
+  assert.deepEqual(await Promise.all([recover(), recover()]), ["linked", "linked"]);
+  const linked = await sandboxCheckoutStatus(failedUserId);
+  assert.equal(linked.subscriptionId, remoteId);
+  assert.equal(linked.linkAvailable, false);
+  const { rows: [binding] } = await pool.query("select s.mode,u.subscription_plan,a.checkout_url from razorpay_subscriptions s join users u on u.id=s.user_id join razorpay_checkout_attempts a on a.subscription_id=s.subscription_id where s.user_id=$1", [failedUserId]);
+  assert.deepEqual(binding, { mode: "test", subscription_plan: "free", checkout_url: null });
+  assert.equal((await createSandboxCheckout(failedUserId, "pro", amount, checkoutEnv, ambiguousFetch)).status, "review_required");
+  assert.equal(failedPosts, 1);
+  console.log("Test recovery passed: staff binding, provider note and plan checks, concurrent retries, no duplicate checkout or paid entitlement.");
   console.log("Sandbox checkout passed: staff-only, exact price, test-only keys, durable binding, duplicate prevention and ambiguous provider response protection.");
 } finally {
   await pool.query("delete from razorpay_webhook_events where subscription_id=$1", [subscriptionId]);
   await pool.query("delete from razorpay_subscriptions where subscription_id=$1", [subscriptionId]);
   if (failedUserId) {
     await pool.query("delete from razorpay_checkout_attempts where user_id=$1", [failedUserId]);
+    await pool.query("delete from razorpay_subscriptions where user_id=$1", [failedUserId]);
     await pool.query("delete from users where id=$1", [failedUserId]);
   }
   if (checkoutUserId) {

@@ -4,7 +4,7 @@ import { db, monthlyUsage, users } from "@workspace/db";
 import { activePlan, planEntitlements, publicPlans, type AccountRole } from "../plans";
 import { isLawyerDirectoryEnabled } from "../lib/lawyer-directory-gate";
 
-import { cancelSandboxCheckout, createSandboxCheckout, sandboxCheckoutPlans, sandboxCheckoutStatus } from "../lib/razorpay-checkout";
+import { recoverSandboxCheckout, cancelSandboxCheckout, createSandboxCheckout, sandboxCheckoutPlans, sandboxCheckoutStatus } from "../lib/razorpay-checkout";
 import { enforceRateLimits } from "./rate-limit";
 
 const router: IRouter = Router();
@@ -32,6 +32,29 @@ router.post("/plans/sandbox-checkout", async (req, res): Promise<void> => {
   } catch (err) {
     req.log.error({ err }, "Sandbox checkout initiation failed");
     res.status(503).json({ error: "Sandbox checkout could not be confirmed. Contact support before retrying." });
+  }
+});
+
+router.post("/plans/sandbox-recover", async (req, res): Promise<void> => {
+  const userId = req.session?.userId;
+  if (!userId) { res.status(401).json({ error: "Not authenticated" }); return; }
+  const origin = req.get("Origin");
+  if (!origin || origin === "https://localhost" || origin === "capacitor://localhost") {
+    res.status(403).json({ error: "Sandbox recovery is available on the web only." }); return;
+  }
+  const { subscriptionId } = req.body ?? {};
+  if (typeof subscriptionId !== "string" || !/^sub_[A-Za-z0-9]{1,96}$/.test(subscriptionId)) {
+    res.status(400).json({ error: "Enter a Razorpay test subscription ID." }); return;
+  }
+  try {
+    if (await enforceRateLimits(req, res, [{ scope: "billing:sandbox-recover", identifier: String(userId), maxAttempts: 10, windowSeconds: 3600 }])) return;
+    const result = await recoverSandboxCheckout(userId, subscriptionId, process.env);
+    if (result === "linked") { res.json({ status: "linked" }); return; }
+    if (result === "forbidden") { res.status(403).json({ error: "Platform staff access required." }); return; }
+    if (result === "review_required") { res.status(409).json({ error: "Could not match this subscription. Check the attempt reference and test plan in Razorpay." }); return; }
+    res.status(503).json({ error: "Sandbox recovery is unavailable." });
+  } catch {
+    res.status(503).json({ error: "Could not confirm the test subscription. Refresh status before retrying." });
   }
 });
 

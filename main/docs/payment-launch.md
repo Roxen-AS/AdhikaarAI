@@ -14,6 +14,12 @@ A disabled-by-default raw-body endpoint at `/api/billing/razorpay/webhook` accep
 
 To run a staff sandbox checkout, configure all six paid test plans at the approved prices, test API credentials, a separate webhook secret and the webhook endpoint. Enable `RAZORPAY_WEBHOOK_ENABLED`, `RAZORPAY_RECONCILIATION_ENABLED`, and `RAZORPAY_SANDBOX_CHECKOUT_ENABLED` only for testing. The staff-only Plans page displays the test prices and provides a Razorpay-hosted payment link. A sandbox subscription has 12 months of test billing cycles. If an attempt returns an ambiguous response, find the matching `adhikaar_attempt` note in the provider dashboard before permitting another attempt. This avoids duplicate subscriptions. No sandbox payment grants paid access. Staff can refresh the recorded payment status and cancel a test subscription using the Plans screen. After the provider confirms a terminal state, the binding is retained for the audit trail and the account can initiate another test subscription.
 
+### Recover a lost test checkout response
+
+When a staff checkout shows **Checkout requires staff review**, use the original staff account on the web. In the merchant dashboard, select Test Mode and locate the subscription with the exact `adhikaar_attempt` reference shown in Plans. Enter only the matching `sub_` ID and select **Verify and link test subscription**. The server reads the test record, checks the reservation, plan, amount mapping, quantity and cycle count, then links it for reconciliation. Recovery never sends another create request, restores a payment link or enables paid access. Refresh status after reconciliation and use **Cancel test subscription** to close the test if required.
+
+If there is no matching record or several plausible records, keep the reservation in place and ask the merchant operator to investigate. Never paste API keys or a hosted payment URL into the recovery form. A locally expired link does not prove the subscription was cancelled.
+
 ## Web subscriptions
 
 Create six monthly INR plans in Razorpay Subscriptions: citizen Pro/Max/Ultra and lawyer Pro/Max/Ultra. Razorpay plan IDs and their amount/currency must be mapped server-side to Adhikaar.AI's fixed entitlements; the client must never choose an amount or entitlement.

@@ -77,17 +77,63 @@ export async function createSandboxCheckout(userId: number, tier: "pro" | "max" 
   }
   const subscriptionId = subscription.id;
   await db.transaction(async tx => {
-    const [locked] = await tx.select({ id: razorpayCheckoutAttempts.attemptId }).from(razorpayCheckoutAttempts)
+    const [locked] = await tx.select({ id: razorpayCheckoutAttempts.attemptId, bound: razorpayCheckoutAttempts.subscriptionId }).from(razorpayCheckoutAttempts)
       .where(and(eq(razorpayCheckoutAttempts.userId, userId), eq(razorpayCheckoutAttempts.attemptId, attemptId))).for("update");
-    if (!locked) throw new Error("Sandbox checkout reservation missing");
+    if (!locked || locked.bound) throw new Error("Sandbox checkout reservation missing or already bound");
     await tx.insert(razorpaySubscriptions).values({ subscriptionId, userId, mode: "test", role: plan.role, tier, planId: plan.id, amountPaise: plan.amountPaise });
     await tx.update(razorpayCheckoutAttempts).set({ checkoutUrl, subscriptionId }).where(eq(razorpayCheckoutAttempts.userId, userId));
   });
   return { status: "ready", checkoutUrl, subscriptionId, expiresAt } as const;
 }
 
+/** Recover a lost create response by reading the exact test subscription.
+ * Never create another subscription, restore a hosted link, or grant access here.
+ */
+export async function recoverSandboxCheckout(userId: number, subscriptionId: string, env: NodeJS.ProcessEnv, request: typeof fetch = fetch) {
+  const plans = sandboxCheckoutPlans(env);
+  if (!plans || !/^sub_[A-Za-z0-9]{1,96}$/.test(subscriptionId)) return "unavailable";
+  const [account] = await db.select({ role: users.role, admin: users.isPlatformAdmin }).from(users).where(eq(users.id, userId));
+  if (!account?.admin) return "forbidden";
+  const [attempt] = await db.select().from(razorpayCheckoutAttempts).where(eq(razorpayCheckoutAttempts.userId, userId));
+  if (!attempt) return "review_required";
+  if (attempt.subscriptionId) return attempt.subscriptionId === subscriptionId ? "linked" : "review_required";
+  const plan = plans.find(p => p.role === account.role && p.tier === attempt.tier && p.id === attempt.planId && p.amountPaise === attempt.amountPaise);
+  if (!plan) return "review_required";
+  const headers = { Authorization: "Basic " + Buffer.from(env.RAZORPAY_KEY_ID!.trim() + ":" + env.RAZORPAY_KEY_SECRET!.trim()).toString("base64") };
+  const response = await request("https://api.razorpay.com/v1/subscriptions/" + subscriptionId, {
+    method: "GET", headers, redirect: "error", signal: AbortSignal.timeout(15_000),
+  });
+  if (!response.ok) return "review_required";
+  const remote = await response.json() as {
+    id?: unknown; entity?: unknown; plan_id?: unknown; quantity?: unknown;
+    total_count?: unknown; notes?: { adhikaar_attempt?: unknown };
+  } | null;
+  if (remote?.entity !== "subscription" || remote.id !== subscriptionId || remote.plan_id !== plan.id ||
+      remote.quantity !== 1 || remote.total_count !== cycleCount || remote.notes?.adhikaar_attempt !== attempt.attemptId) {
+    return "review_required";
+  }
+  return db.transaction(async tx => {
+    const [owner] = await tx.select({ role: users.role, admin: users.isPlatformAdmin }).from(users)
+      .where(eq(users.id, userId)).for("update");
+    if (!owner?.admin || owner.role !== plan.role) return "forbidden";
+    const [current] = await tx.select().from(razorpayCheckoutAttempts)
+      .where(eq(razorpayCheckoutAttempts.userId, userId)).for("update");
+    if (!current || current.attemptId !== attempt.attemptId || current.planId !== plan.id ||
+        current.tier !== plan.tier || current.amountPaise !== plan.amountPaise) return "review_required";
+    if (current.subscriptionId) return current.subscriptionId === subscriptionId ? "linked" : "review_required";
+    const [linked] = await tx.insert(razorpaySubscriptions).values({
+      subscriptionId, userId, mode: "test", role: plan.role, tier: plan.tier, planId: plan.id, amountPaise: plan.amountPaise,
+    }).onConflictDoNothing().returning({ id: razorpaySubscriptions.subscriptionId });
+    if (!linked) return "review_required";
+    await tx.update(razorpayCheckoutAttempts).set({ checkoutUrl: null, subscriptionId })
+      .where(eq(razorpayCheckoutAttempts.attemptId, current.attemptId));
+    return "linked";
+  });
+}
+
 export async function sandboxCheckoutStatus(userId: number) {
   const [attempt] = await db.select({
+    attemptId: razorpayCheckoutAttempts.attemptId,
     // Expose link availability only. The hosted URL stays out of the plan cache.
     linkAvailable: sql<boolean>`(${razorpayCheckoutAttempts.checkoutUrl} is not null
       and ${razorpayCheckoutAttempts.expiresAt} > clock_timestamp()

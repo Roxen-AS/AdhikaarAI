@@ -196,6 +196,9 @@ try {
   assert.deepEqual(disabledCheckout.sandboxPlans, []);
   assert.equal(disabledCheckout.sandboxCheckout, null);
   assert.equal((await json("/plans/me", 200, citizen.cookie)).sandboxCheckout, null);
+  await json("/plans/sandbox-recover", 401, null, { subscriptionId: "sub_Fixture" });
+  await json("/plans/sandbox-recover", 400, staff.cookie, { subscriptionId: "https://rzp.io/fixture" });
+  await json("/plans/sandbox-recover", 503, staff.cookie, { subscriptionId: "sub_Fixture" });
   await json("/plans/sandbox-cancel", 503, staff.cookie, { subscriptionId: "sub_Fixture", confirm: true });
   for (const account of [staff, citizen]) {
     const plans = await json("/plans/me", 200, account.cookie);
