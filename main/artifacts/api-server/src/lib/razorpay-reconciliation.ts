@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, eq, inArray, isNull, lte, sql } from "drizzle-orm";
-import { db, razorpaySubscriptions, razorpayWebhookEvents } from "@workspace/db";
+import { db, razorpayCheckoutAttempts, razorpaySubscriptions, razorpayWebhookEvents } from "@workspace/db";
 import { fetchRazorpayPaidPeriod } from "./razorpay-billing";
 import { logger } from "./logger";
 
@@ -40,6 +40,14 @@ export async function reconcileNextRazorpaySubscription(env: NodeJS.ProcessEnv, 
       }
       const [pending] = await tx.select({ id: razorpayWebhookEvents.eventId }).from(razorpayWebhookEvents)
         .where(and(eq(razorpayWebhookEvents.subscriptionId, subscription.subscriptionId), isNull(razorpayWebhookEvents.processedAt))).limit(1);
+      // Retire the hosted URL permanently on the first confirmed payment.
+      // Reversals can clear the period later but cannot reopen authorization.
+      if (period) {
+        await tx.update(razorpayCheckoutAttempts).set({ checkoutUrl: null }).where(and(
+          eq(razorpayCheckoutAttempts.userId, subscription.userId),
+          eq(razorpayCheckoutAttempts.subscriptionId, subscription.subscriptionId),
+        ));
+      }
       // Preserve verified evidence only while the provider confirms an unrefunded period.
       // In sandbox mode the app never writes users.subscriptionPlan or other live entitlements.
       await tx.update(razorpaySubscriptions).set({

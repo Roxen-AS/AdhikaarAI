@@ -32,8 +32,24 @@ export async function createSandboxCheckout(userId: number, tier: "pro" | "max" 
     if (!locked?.admin || locked.role !== plan.role) return { status: "forbidden" } as const;
     const [existing] = await tx.select().from(razorpayCheckoutAttempts).where(eq(razorpayCheckoutAttempts.userId, userId));
     if (existing) {
-      if (existing.planId === plan.id && existing.amountPaise === plan.amountPaise && existing.checkoutUrl && existing.subscriptionId && existing.expiresAt > new Date()) {
-        return { status: "ready", checkoutUrl: existing.checkoutUrl, subscriptionId: existing.subscriptionId } as const;
+      if (existing.planId === plan.id && existing.amountPaise === plan.amountPaise && existing.tier === tier
+          && existing.checkoutUrl && existing.subscriptionId && existing.expiresAt > new Date()) {
+        // A reservation survives payment for reconciliation and cancellation. Never
+        // offer a payment link again after the bound period has been verified.
+        const [reusable] = await tx.select({ id: razorpaySubscriptions.subscriptionId })
+          .from(razorpaySubscriptions).where(and(
+            eq(razorpaySubscriptions.userId, userId),
+            eq(razorpaySubscriptions.subscriptionId, existing.subscriptionId),
+            eq(razorpaySubscriptions.mode, "test"),
+            eq(razorpaySubscriptions.role, plan.role),
+            eq(razorpaySubscriptions.planId, plan.id),
+            eq(razorpaySubscriptions.tier, tier),
+            eq(razorpaySubscriptions.amountPaise, plan.amountPaise),
+            isNull(razorpaySubscriptions.cancelledAt),
+            isNull(razorpaySubscriptions.verifiedPaymentId),
+            isNull(razorpaySubscriptions.verifiedPeriodEnd),
+          )).for("share");
+        if (reusable) return { status: "ready", checkoutUrl: existing.checkoutUrl, subscriptionId: existing.subscriptionId, expiresAt: existing.expiresAt } as const;
       }
       return { status: "review_required" } as const;
     }
@@ -67,11 +83,18 @@ export async function createSandboxCheckout(userId: number, tier: "pro" | "max" 
     await tx.insert(razorpaySubscriptions).values({ subscriptionId, userId, mode: "test", role: plan.role, tier, planId: plan.id, amountPaise: plan.amountPaise });
     await tx.update(razorpayCheckoutAttempts).set({ checkoutUrl, subscriptionId }).where(eq(razorpayCheckoutAttempts.userId, userId));
   });
-  return { status: "ready", checkoutUrl, subscriptionId } as const;
+  return { status: "ready", checkoutUrl, subscriptionId, expiresAt } as const;
 }
 
 export async function sandboxCheckoutStatus(userId: number) {
   const [attempt] = await db.select({
+    // Expose link availability only. The hosted URL stays out of the plan cache.
+    linkAvailable: sql<boolean>`(${razorpayCheckoutAttempts.checkoutUrl} is not null
+      and ${razorpayCheckoutAttempts.expiresAt} > clock_timestamp()
+      and ${razorpaySubscriptions.subscriptionId} is not null
+      and ${razorpaySubscriptions.cancelledAt} is null
+      and ${razorpaySubscriptions.verifiedPaymentId} is null
+      and ${razorpaySubscriptions.verifiedPeriodEnd} is null)`,
     tier: razorpayCheckoutAttempts.tier,
     amountPaise: razorpayCheckoutAttempts.amountPaise,
     subscriptionId: razorpayCheckoutAttempts.subscriptionId,

@@ -20,7 +20,7 @@ const end = start + 30 * 86400;
 let calls = 0;
 let refunded = false;
 let unavailable = false;
-const request = async target => {
+const providerFixture = (subscriptionId, planId) => async target => {
   calls++;
   if (unavailable) return new Response(null, { status: 503 });
   const path = new URL(target).pathname;
@@ -30,6 +30,7 @@ const request = async target => {
   if (path === "/v1/payments/" + paymentId) return Response.json({ id: paymentId, entity: "payment", invoice_id: invoiceId, status: "captured", captured: true, currency: "INR", amount, amount_refunded: refunded ? amount : 0, refund_status: refunded ? "full" : null });
   throw new Error("Unexpected fixture request");
 };
+const request = providerFixture(subscriptionId, planId);
 let userId;
 let checkoutUserId;
 let failedUserId;
@@ -122,7 +123,33 @@ try {
   assert.equal(posts, 1);
   const { rows: [bound] } = await pool.query("select s.user_id,s.mode,u.subscription_plan from razorpay_subscriptions s join users u on s.user_id=u.id where s.subscription_id=$1", [result.subscriptionId]);
   assert.deepEqual(bound, { user_id: checkoutUserId, mode: "test", subscription_plan: "free" });
-  assert.equal((await sandboxCheckoutStatus(checkoutUserId)).subscriptionId, result.subscriptionId);
+  const action = await sandboxCheckoutStatus(checkoutUserId);
+  assert.equal(action.subscriptionId, result.subscriptionId);
+  assert.equal(action.linkAvailable, true);
+  assert.ok(!("checkoutUrl" in action));
+  assert.equal(action.expiresAt.getTime(), result.expiresAt.getTime());
+  const retryCheckout = () => createSandboxCheckout(checkoutUserId, "pro", amount, checkoutEnv, checkoutFetch);
+  await pool.query("update razorpay_checkout_attempts set expires_at=now()-interval '1 second' where user_id=$1", [checkoutUserId]);
+  assert.equal((await sandboxCheckoutStatus(checkoutUserId)).linkAvailable, false);
+  assert.equal((await retryCheckout()).status, "review_required");
+  await pool.query("update razorpay_checkout_attempts set expires_at=$1 where user_id=$2", [result.expiresAt, checkoutUserId]);
+  const reconcileCheckout = async () => {
+    await pool.query("update razorpay_subscriptions set reconcile_after='1999-01-01' where subscription_id=$1", [result.subscriptionId]);
+    const provider = providerFixture(result.subscriptionId, "plan_checkout0");
+    assert.equal(await reconcileNextRazorpaySubscription(checkoutEnv, provider), true);
+  };
+  refunded = false;
+  await reconcileCheckout();
+  assert.ok((await sandboxCheckoutStatus(checkoutUserId)).verifiedPeriodEnd);
+  assert.equal((await sandboxCheckoutStatus(checkoutUserId)).linkAvailable, false);
+  assert.equal((await retryCheckout()).status, "review_required");
+  refunded = true;
+  await reconcileCheckout();
+  assert.equal((await sandboxCheckoutStatus(checkoutUserId)).verifiedPeriodEnd, null);
+  assert.equal((await sandboxCheckoutStatus(checkoutUserId)).linkAvailable, false);
+  assert.equal((await retryCheckout()).status, "review_required");
+  assert.equal(posts, 1);
+  console.log("Expired, verified and refunded checkouts never reissue a test link or duplicate a provider POST.");
   let cancelPosts = 0;
   let providerStatus = "created";
   const cancelFetch = async (target, options) => {

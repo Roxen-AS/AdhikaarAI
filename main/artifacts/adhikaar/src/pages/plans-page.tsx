@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Capacitor } from "@capacitor/core";
 import { useLocation } from "wouter";
 import { ArrowLeft, Crown, Loader2, ShieldCheck } from "lucide-react";
@@ -14,7 +14,7 @@ interface PlanData {
   lawyersPerSearch: number | null;
   plans: Array<{ tier: PlanTier; monthlyAiRequests: number; lawyersPerSearch: number; amountPaise: number }>;
   lawyerDirectoryAvailable?: boolean;
-  sandboxCheckout?: { tier: string; amountPaise: number; subscriptionId: string | null; expiresAt: string; verifiedPeriodEnd: string | null; reconciledAt: string | null } | null;
+  sandboxCheckout?: { linkAvailable: boolean; tier: string; amountPaise: number; subscriptionId: string | null; expiresAt: string; verifiedPeriodEnd: string | null; reconciledAt: string | null } | null;
   sandboxPlans?: Array<{ tier: "pro" | "max" | "ultra"; amountPaise: number }>;
   upgradeAvailable: boolean;
   upgradeMessage: string;
@@ -29,6 +29,8 @@ export default function PlansPage() {
     queryKey: ["plans", user?.id],
     enabled: Boolean(user),
     retry: false,
+    refetchInterval: query => query.state.data?.sandboxCheckout?.linkAvailable ? 30_000 : false,
+    refetchOnWindowFocus: true,
     queryFn: async ({ signal }) => {
       const response = await fetch("/api/plans/me", { credentials: "include", signal });
       if (!response.ok) throw new Error("Plan information is unavailable");
@@ -36,7 +38,7 @@ export default function PlansPage() {
     },
   });
   const data = plans.data;
-  const [checkoutUrl, setCheckoutUrl] = useState<string | null>(null);
+  const [checkout, setCheckout] = useState<{ url: string; subscriptionId: string; expiresAt: number } | null>(null);
   const sandbox = useMutation({
     mutationFn: async (plan: { tier: "pro" | "max" | "ultra"; amountPaise: number }) => {
       const response = await fetch("/api/plans/sandbox-checkout", {
@@ -46,10 +48,17 @@ export default function PlansPage() {
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "Sandbox checkout is unavailable.");
       if (typeof result.checkoutUrl !== "string" || !/^https:\/\/rzp\.io\/[A-Za-z0-9/_-]+$/.test(result.checkoutUrl)) throw new Error("Invalid checkout link.");
-      return result.checkoutUrl as string;
+      const expiresAt = Date.parse(result.expiresAt);
+      if (typeof result.subscriptionId !== "string" || !Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
+        throw new Error("Checkout expired. Refresh the status before continuing.");
+      }
+      return { url: result.checkoutUrl as string, subscriptionId: result.subscriptionId as string, expiresAt };
     },
-    onMutate: () => setCheckoutUrl(null),
-    onSuccess: (url) => { setCheckoutUrl(url); void plans.refetch(); },
+    onMutate: () => setCheckout(null),
+    onSettled: async (result) => {
+      await plans.refetch({ cancelRefetch: true });
+      setCheckout(result ?? null);
+    },
   });
   const sandboxPlans = Capacitor.isNativePlatform() ? [] : data?.sandboxPlans ?? [];
   const sandboxCheckout = Capacitor.isNativePlatform() ? null : data?.sandboxCheckout;
@@ -62,8 +71,39 @@ export default function PlansPage() {
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "Cancellation could not be confirmed.");
     },
-    onSuccess: () => { setCheckoutUrl(null); sandbox.reset(); void plans.refetch(); },
+    onMutate: () => setCheckout(null),
+    onSettled: async () => {
+      sandbox.reset();
+      await plans.refetch({ cancelRefetch: true });
+    },
   });
+
+  const expiresAt = Date.parse(sandboxCheckout?.expiresAt ?? "");
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!Number.isFinite(expiresAt)) return;
+    const refreshTime = () => setNow(Date.now());
+    refreshTime();
+    const timer = window.setTimeout(refreshTime, Math.max(0, expiresAt - Date.now()));
+    window.addEventListener("focus", refreshTime);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("focus", refreshTime);
+    };
+  }, [expiresAt]);
+  const canResume = sandboxCheckout?.linkAvailable === true && expiresAt > now && !sandboxCheckout.verifiedPeriodEnd;
+  const checkoutUrl = canResume && checkout && checkout.subscriptionId === sandboxCheckout.subscriptionId
+    && checkout.expiresAt === expiresAt && !cancelSandbox.isPending && !cancelSandbox.isError
+    && sandboxPlans.some(plan => plan.tier === sandboxCheckout.tier && plan.amountPaise === sandboxCheckout.amountPaise)
+    ? checkout.url : null;
+  const verifiedUntil = Date.parse(sandboxCheckout?.verifiedPeriodEnd ?? "");
+  const checkoutMessage = () => {
+    if (verifiedUntil > now) return "Verified test payment through " + new Date(verifiedUntil).toLocaleDateString("en-IN") + ".";
+    if (!sandboxCheckout?.subscriptionId) return "Checkout requires staff review.";
+    if (expiresAt <= now) return "The test link expired. Refresh status and check Razorpay before starting another test.";
+    if (!canResume) return "The test link is closed. Check Razorpay for the latest payment status.";
+    return "Awaiting verified test payment.";
+  };
 
   const isLawyer = (data?.role ?? user?.role) === "lawyer";
   const usagePercent = data
@@ -150,7 +190,7 @@ export default function PlansPage() {
                   <p className="text-sm text-muted-foreground">Test-mode Razorpay checkout. No real money is charged and your app plan stays unchanged. Each test subscription has up to 12 monthly billing cycles.</p>
                   <div className="flex flex-wrap gap-2">
                     {sandboxPlans.map(plan => (
-                      <Button key={plan.tier} variant="outline" disabled={sandbox.isPending || cancelSandbox.isPending || Boolean(sandboxCheckout && (sandboxCheckout.tier !== plan.tier || !sandboxCheckout.subscriptionId))} onClick={() => sandbox.mutate(plan)}>
+                      <Button key={plan.tier} variant="outline" disabled={sandbox.isPending || cancelSandbox.isPending || Boolean(sandboxCheckout && (sandboxCheckout.tier !== plan.tier || !canResume || !sandboxCheckout.subscriptionId))} onClick={() => sandbox.mutate(plan)}>
                         Test {plan.tier.toUpperCase()} · ₹{(plan.amountPaise / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 })}/month
                       </Button>
                     ))}
@@ -158,7 +198,7 @@ export default function PlansPage() {
                   {sandboxCheckout && (
                     <div className="space-y-2 text-sm">
                       <p>Test plan: {sandboxCheckout.tier.toUpperCase()} · ₹{(sandboxCheckout.amountPaise / 100).toLocaleString("en-IN")}/month</p>
-                      <p className="text-muted-foreground">{sandboxCheckout.verifiedPeriodEnd && new Date(sandboxCheckout.verifiedPeriodEnd) > new Date() ? `Verified test payment through ${new Date(sandboxCheckout.verifiedPeriodEnd).toLocaleDateString("en-IN")}.` : sandboxCheckout.subscriptionId ? "Awaiting verified test payment." : "Checkout requires staff review."}</p>
+                      <p className="text-muted-foreground" role="status">{checkoutMessage()}</p>
                       <div className="flex flex-wrap gap-2">
                         <Button variant="outline" size="sm" onClick={() => void plans.refetch()} disabled={plans.isFetching}>Refresh status</Button>
                         {sandboxCheckout.subscriptionId && <Button variant="outline" size="sm" disabled={cancelSandbox.isPending || sandbox.isPending} onClick={() => {
@@ -172,7 +212,7 @@ export default function PlansPage() {
                   {cancelSandbox.isSuccess && <p role="status" className="text-sm text-primary">Test subscription cancelled.</p>}
                   {sandbox.isPending && <p role="status" className="text-sm text-muted-foreground">Preparing test checkout…</p>}
                   {sandbox.isError && <p role="alert" className="text-sm text-destructive">{sandbox.error.message}</p>}
-                  {checkoutUrl && <a href={checkoutUrl} target="_blank" rel="noopener noreferrer" className="inline-flex text-sm font-medium text-primary underline">Open Razorpay test checkout</a>}
+                  {checkoutUrl && <a href={checkoutUrl} onClick={event => { if (Date.now() >= expiresAt) { event.preventDefault(); setCheckout(null); setNow(Date.now()); } }} target="_blank" rel="noopener noreferrer" className="inline-flex text-sm font-medium text-primary underline">Open Razorpay test checkout</a>}
                 </section>
               )}
               <p className="rounded-xl border border-border/60 bg-card/40 p-4 text-center text-xs leading-5 text-muted-foreground">{data.upgradeMessage} Prices and billing terms will be shown before purchase. Search filters and years in practice determine the order.</p>
