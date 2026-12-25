@@ -1,41 +1,78 @@
 import { Router, type IRouter } from "express";
-import { eq } from "drizzle-orm";
-import { db, users, lawyerProfiles, lawyerCases, connections } from "@workspace/db";
-import { and } from "drizzle-orm";
+import { and, arrayContains, asc, desc, eq } from "drizzle-orm";
+import { db, users, lawyerProfiles, connections } from "@workspace/db";
+import { activePlan, planEntitlements, type AccountRole } from "../plans";
+import { isLawyerDirectoryEnabled, sendLawyerDirectoryUnavailable } from "../lib/lawyer-directory-gate";
 
 const router: IRouter = Router();
 
 router.get("/lawyers", async (req, res): Promise<void> => {
+  if (!isLawyerDirectoryEnabled()) { sendLawyerDirectoryUnavailable(res); return; }
   try {
-    const rows = await db
-      .select({
-        userId: users.id,
-        name: users.name,
-        profileId: lawyerProfiles.id,
-        barId: lawyerProfiles.barId,
-        barCouncil: lawyerProfiles.barCouncil,
-        verified: lawyerProfiles.verified,
-        yearsPractice: lawyerProfiles.yearsPractice,
-        profilePicUrl: lawyerProfiles.profilePicUrl,
-        consultationFee: lawyerProfiles.consultationFee,
-        bio: lawyerProfiles.bio,
-        city: lawyerProfiles.city,
-        state: lawyerProfiles.state,
-        practiceAreas: lawyerProfiles.practiceAreas,
-      })
-      .from(lawyerProfiles)
-      .innerJoin(users, eq(users.id, lawyerProfiles.userId));
+    const stateParam = req.query["state"];
+    const areaParam = req.query["area"];
+    if ((stateParam !== undefined && (typeof stateParam !== "string" || stateParam.length > 80))
+      || (areaParam !== undefined && (typeof areaParam !== "string" || areaParam.length > 80))) {
+      res.status(400).json({ error: "Invalid directory filters" });
+      return;
+    }
+    const stateFilter = typeof stateParam === "string" && stateParam ? stateParam : undefined;
+    const areaFilter = typeof areaParam === "string" && areaParam ? areaParam : undefined;
 
-    const stateFilter = req.query["state"] as string | undefined;
-    const areaFilter = req.query["area"] as string | undefined;
+    const viewer = req.session?.userId
+      ? (await db.select({
+          role: users.role,
+          subscriptionPlan: users.subscriptionPlan,
+          subscriptionStatus: users.subscriptionStatus,
+          subscriptionEndsAt: users.subscriptionEndsAt,
+        }).from(users).where(eq(users.id, req.session.userId)))[0]
+      : undefined;
+    const viewerRole: AccountRole = viewer?.role === "lawyer" ? "lawyer" : "citizen";
+    const viewerTier = activePlan(viewer ?? {});
+    const resultLimit = viewerRole === "citizen"
+      ? planEntitlements(viewerRole, viewerTier).lawyersPerSearch
+      : 100;
 
-    const filtered = rows.filter((r) => {
-      if (stateFilter && r.state !== stateFilter) return false;
-      if (areaFilter && !r.practiceAreas?.includes(areaFilter)) return false;
-      return true;
-    });
+    const filters = [eq(lawyerProfiles.verified, true)];
+    if (stateFilter) filters.push(eq(lawyerProfiles.state, stateFilter));
+    if (areaFilter) filters.push(arrayContains(lawyerProfiles.practiceAreas, [areaFilter]));
 
-    res.json(filtered);
+    // Match the requested filters first, then sort by years in practice. Plan tier
+    // only limits how many results are returned; it never changes their order.
+    const ranked = await db.select({
+      userId: users.id,
+      name: users.name,
+      barCouncil: lawyerProfiles.barCouncil,
+      verified: lawyerProfiles.verified,
+      yearsPractice: lawyerProfiles.yearsPractice,
+      profilePicUrl: lawyerProfiles.profilePicUrl,
+      consultationFee: lawyerProfiles.consultationFee,
+      bio: lawyerProfiles.bio,
+      city: lawyerProfiles.city,
+      state: lawyerProfiles.state,
+      practiceAreas: lawyerProfiles.practiceAreas,
+    }).from(lawyerProfiles)
+      .innerJoin(users, eq(users.id, lawyerProfiles.userId))
+      .where(and(...filters))
+      .orderBy(desc(lawyerProfiles.yearsPractice), asc(users.id))
+      .limit(resultLimit + 1);
+
+    res.set("X-Plan-Tier", viewerTier);
+    res.set("X-Plan-Result-Limit", String(resultLimit));
+    res.set("X-Directory-Has-More", String(ranked.length > resultLimit));
+    res.json(ranked.slice(0, resultLimit).map((row) => ({
+      userId: row.userId,
+      name: row.name,
+      barCouncil: row.barCouncil,
+      verified: row.verified,
+      yearsPractice: row.yearsPractice,
+      profilePicUrl: row.profilePicUrl,
+      consultationFee: row.consultationFee,
+      bio: row.bio,
+      city: row.city,
+      state: row.state,
+      practiceAreas: row.practiceAreas,
+    })));
   } catch (err) {
     req.log.error({ err });
     res.status(500).json({ error: "Internal server error" });
@@ -43,6 +80,7 @@ router.get("/lawyers", async (req, res): Promise<void> => {
 });
 
 router.get("/lawyers/:id", async (req, res): Promise<void> => {
+  if (!isLawyerDirectoryEnabled()) { sendLawyerDirectoryUnavailable(res); return; }
   const lawyerUserId = Number(req.params["id"]);
   const viewerUserId = req.session?.userId;
 
@@ -51,8 +89,6 @@ router.get("/lawyers/:id", async (req, res): Promise<void> => {
       .select({
         userId: users.id,
         name: users.name,
-        profileId: lawyerProfiles.id,
-        barId: lawyerProfiles.barId,
         barCouncil: lawyerProfiles.barCouncil,
         verified: lawyerProfiles.verified,
         yearsPractice: lawyerProfiles.yearsPractice,
@@ -65,11 +101,9 @@ router.get("/lawyers/:id", async (req, res): Promise<void> => {
       })
       .from(lawyerProfiles)
       .innerJoin(users, eq(users.id, lawyerProfiles.userId))
-      .where(eq(lawyerProfiles.userId, lawyerUserId));
+      .where(and(eq(lawyerProfiles.userId, lawyerUserId), eq(lawyerProfiles.verified, true)));
 
     if (!row) { res.status(404).json({ error: "Lawyer not found" }); return; }
-
-    const cases = await db.select().from(lawyerCases).where(eq(lawyerCases.lawyerProfileId, row.profileId));
 
     let isConnected = false;
     if (viewerUserId) {
@@ -79,14 +113,8 @@ router.get("/lawyers/:id", async (req, res): Promise<void> => {
       isConnected = !!conn;
     }
 
-    const wins = cases.filter(c => c.outcome === "win").length;
-    const losses = cases.filter(c => c.outcome === "loss").length;
-    const settled = cases.filter(c => c.outcome === "settled").length;
-
     res.json({
       ...row,
-      cases: isConnected ? cases : undefined,
-      stats: isConnected ? { wins, losses, settled, total: cases.length } : undefined,
       isConnected,
     });
   } catch (err) {

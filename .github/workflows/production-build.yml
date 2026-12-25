@@ -1,0 +1,416 @@
+name: Production build
+
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      android_api_origin:
+        description: HTTPS staging API origin for Android device and iOS simulator builds
+        required: true
+        type: string
+  push:
+    branches: [main]
+
+concurrency:
+  group: production-build-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: adhikaar_ci
+          POSTGRES_PASSWORD: local-ci-only
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    defaults:
+      run:
+        working-directory: main
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24.21.0'
+      - name: Install locked dependencies
+        run: corepack pnpm install --frozen-lockfile --prod=false
+      - name: Verify the staging API before packaging
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          STAGING_API_ORIGIN: ${{ inputs.android_api_origin }}
+        run: node scripts/check-pilot-deployment.mjs "$STAGING_API_ORIGIN" "$GITHUB_SHA"
+      - name: Build and typecheck workspace
+        env:
+          NODE_ENV: production
+        run: |
+          corepack enable pnpm
+          npm run build
+          test -f artifacts/mockup-sandbox/dist/index.html
+          test -f artifacts/adhikaar/dist/public/index.html
+          test -f artifacts/api-server/dist/index.mjs
+      - name: Check legal integrity and payment validation
+        run: node --test scripts/check-legal-integrity.test.mjs scripts/check-razorpay-billing.test.mjs
+      - name: Smoke test production startup and migrations
+        shell: bash
+        env:
+          DATABASE_URL: postgresql://postgres:local-ci-only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/adhikaar_ci
+          NODE_ENV: production
+          SERVE_WEB_APP: 'true'
+          SESSION_SECRET: local-ci-only
+          RENDER_EXTERNAL_HOSTNAME: pilot.invalid
+          RENDER_GIT_COMMIT: ${{ github.sha }}
+          LEGAL_DOCUMENTS_FINALIZED: 'false'
+          AI_PROVIDER_PRIVACY_REVIEWED: 'false'
+          PUBLIC_SIGNUP_ENABLED: 'false'
+          LAWYER_DIRECTORY_ENABLED: 'false'
+        run: |
+          touch smoke-server.log
+          server_pid=
+          trap 'result=$?; if [[ -n "$server_pid" ]]; then kill "$server_pid" 2>/dev/null || true; fi; if [[ "$result" -ne 0 ]]; then cat smoke-server.log; fi' EXIT
+          start_smoke_server() {
+            PORT="$(node -e '
+              const server = require("node:net").createServer();
+              server.listen(0, "127.0.0.1", () => {
+                console.log(server.address().port);
+                server.close();
+              });
+            ')"
+            export PORT
+            base="http://127.0.0.1:$PORT"
+            node --enable-source-maps artifacts/api-server/dist/index.mjs >> smoke-server.log 2>&1 &
+            server_pid=$!
+            for attempt in {1..30}; do
+              kill -0 "$server_pid" 2>/dev/null || return 1
+              if curl --fail --silent --max-time 2 "$base/" > /dev/null; then
+                return 0
+              fi
+              sleep 1
+            done
+            return 1
+          }
+          start_smoke_server
+          test "$(curl --silent --show-error -o /dev/null -w '%{http_code}' "$base/api/healthz")" = 503
+          node lib/db/src/migration-status.mjs
+          if node lib/db/src/migration-status.mjs --require-current; then
+            echo "A fresh database must fail the release startup check."
+            exit 1
+          fi
+          kill "$server_pid"
+          wait "$server_pid" || true
+          server_pid=
+          corepack pnpm --filter @workspace/db migration:apply
+          corepack pnpm --filter @workspace/db migration:apply
+          node lib/db/src/migration-status.mjs --require-current
+          node --input-type=module <<'NODE'
+          import { createRequire } from "node:module";
+          const { Client } = createRequire(new URL("./lib/db/package.json", import.meta.url))("pg");
+          const db = new Client({ connectionString: process.env.DATABASE_URL, connectionTimeoutMillis: 5000 });
+          await db.connect();
+          try {
+            await db.query(`
+              insert into rate_limit_buckets (bucket_key, window_started_at, attempt_count, expires_at)
+              values ('expired-ci-startup', now() - interval '1 day', 1, now() - interval '1 minute'),
+                     ('active-ci-startup', now(), 1, now() + interval '1 day')
+            `);
+          } finally {
+            await db.end();
+          }
+          NODE
+          start_smoke_server
+          curl --fail --silent --show-error --max-time 10 "$base/api/healthz" > /dev/null
+          node scripts/check-pilot-deployment.mjs "$base" "$RENDER_GIT_COMMIT"
+          body='{"password":synthetic-body-marker}'
+          status="$(curl --silent --show-error -o body-error.json -w '%{http_code}' \
+            -H 'Origin: https://pilot.invalid' -H 'Content-Type: application/json' \
+            --data "$body" "$base/api/auth/login")"
+          test "$status" = 400
+          test "$(cat body-error.json)" = '{"error":"Invalid request body."}'
+          if grep -q 'synthetic-body-marker' smoke-server.log; then exit 1; fi
+          BASE_URL="$base" node --disable-warning=ExperimentalWarning --input-type=module <<'NODE'
+          import assert from "node:assert/strict";
+          import { createRequire } from "node:module";
+          import { randomUUID } from "node:crypto";
+          import { LEGAL_DOCUMENT_VERSIONS } from "./lib/api-zod/src/legal-acceptance.ts";
+
+          const { Client } = createRequire(new URL("./lib/db/package.json", import.meta.url))("pg");
+          const email = `closed-ci-${randomUUID()}@example.test`;
+          const signup = await fetch(`${process.env.BASE_URL}/api/auth/signup`, {
+            method: "POST",
+            headers: { Origin: "https://pilot.invalid", "Content-Type": "application/json" },
+            body: JSON.stringify({
+              email, name: "Closed signup CI check", role: "citizen", password: randomUUID(),
+              acceptedTerms: true, acknowledgedPrivacyNotice: true,
+              termsVersion: LEGAL_DOCUMENT_VERSIONS.terms,
+              privacyNoticeVersion: LEGAL_DOCUMENT_VERSIONS.privacyNotice,
+            }),
+            signal: AbortSignal.timeout(5000),
+          });
+          assert.equal(signup.status, 503);
+          assert.equal((await signup.json()).signupPaused, true);
+          const db = new Client({ connectionString: process.env.DATABASE_URL, connectionTimeoutMillis: 5000 });
+          await db.connect();
+          try {
+            const result = await db.query("select 1 from users where email = $1", [email]);
+            assert.equal(result.rowCount, 0, "Closed signup must leave no account record");
+            const markerKeys = ["expired-ci-startup", "active-ci-startup"];
+            let remaining;
+            for (let attempt = 0; attempt < 20; attempt++) {
+              const result = await db.query("select bucket_key from rate_limit_buckets where bucket_key = any($1)", [markerKeys]);
+              remaining = result.rows.map(({ bucket_key }) => bucket_key);
+              if (!remaining.includes(markerKeys[0])) break;
+              await new Promise((resolve) => setTimeout(resolve, 250));
+            }
+            assert.deepEqual(remaining, ["active-ci-startup"]);
+            console.log("Startup maintenance removed the expired rate limit and preserved the active one.");
+          } finally {
+            await db.end();
+          }
+          console.log("Valid signup rejected with HTTP 503 and no account created.");
+          NODE
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+            -subj /CN=127.0.0.1 -addext subjectAltName=IP:127.0.0.1 \
+            -keyout "$RUNNER_TEMP/pilot-key.pem" -out "$RUNNER_TEMP/pilot-cert.pem"
+          BASE_URL="$base" node scripts/check-ci-enrollment-approval.mjs
+          pnpm --filter @workspace/scripts exec tsx ../scripts/check-ci-razorpay-reconciliation.mjs
+          node scripts/check-ci-legal-chat.mjs "$RUNNER_TEMP/pilot-key.pem" "$RUNNER_TEMP/pilot-cert.pem"
+          BASE_URL="$base" node scripts/check-ci-mobile-sessions.mjs \
+            "$RUNNER_TEMP/pilot-key.pem" "$RUNNER_TEMP/pilot-cert.pem"
+
+  android:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: main/artifacts/adhikaar
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24.21.0'
+      - name: Install locked dependencies
+        run: corepack pnpm install --frozen-lockfile --prod=false
+      - name: Build and sync Android assets
+        env:
+          VITE_API_BASE_URL: ${{ inputs.android_api_origin }}
+          VITE_LEGAL_OPERATOR_NAME: ${{ vars.VITE_LEGAL_OPERATOR_NAME }}
+          VITE_LEGAL_REGISTERED_ADDRESS: ${{ vars.VITE_LEGAL_REGISTERED_ADDRESS }}
+          VITE_LEGAL_SUPPORT_EMAIL: ${{ vars.VITE_LEGAL_SUPPORT_EMAIL }}
+          VITE_LEGAL_SUPPORT_PHONE: ${{ vars.VITE_LEGAL_SUPPORT_PHONE }}
+          VITE_LEGAL_GRIEVANCE_OFFICER: ${{ vars.VITE_LEGAL_GRIEVANCE_OFFICER }}
+          VITE_LEGAL_GRIEVANCE_EMAIL: ${{ vars.VITE_LEGAL_GRIEVANCE_EMAIL }}
+          VITE_LEGAL_GRIEVANCE_PHONE: ${{ vars.VITE_LEGAL_GRIEVANCE_PHONE }}
+          VITE_LEGAL_PRIVACY_EMAIL: ${{ vars.VITE_LEGAL_PRIVACY_EMAIL }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == 'workflow_dispatch' ]]; then
+            node ../../scripts/configure-ios-api-domain.mjs --validate-only
+          fi
+          corepack pnpm run build
+          corepack pnpm exec cap sync android
+      - name: Cache Gradle dependencies
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+          cache-dependency-path: |
+            main/artifacts/adhikaar/android/**/*.gradle
+            main/artifacts/adhikaar/android/**/gradle-wrapper.properties
+            main/artifacts/adhikaar/android/gradle.properties
+            main/pnpm-lock.yaml
+      - name: Verify debug APK and release bundle
+        shell: bash
+        run: |
+          cd android
+          for attempt in 1 2 3; do
+            if ./gradlew --no-daemon :app:assembleDebug :app:bundleRelease 2>&1 | tee "$RUNNER_TEMP/android-gradle.log"; then
+              break
+            fi
+            grep -q 'Received status code 429' "$RUNNER_TEMP/android-gradle.log" || exit 1
+            [[ "$attempt" -lt 3 ]] || exit 1
+            sleep "$((attempt * 60))"
+          done
+          test -s app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify app/build/outputs/apk/debug/app-debug.apk
+          bundle=app/build/outputs/bundle/release/app-release.aab
+          unzip -tq "$bundle"
+          unzip -p "$bundle" base/assets/public/index.html | grep -q 'Adhikaar.AI'
+      - name: Install and launch Android app in emulator
+        shell: bash
+        timeout-minutes: 12
+        run: |
+          sudo chown "$USER" /dev/kvm
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          image='system-images;android-35;google_apis;x86_64'
+          sdkmanager --install "$image"
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          avdmanager create avd --name adhikaar-ci --package "$image" --device pixel_6 <<< no
+          emulator -list-avds | grep -Fx adhikaar-ci
+          emulator -avd adhikaar-ci -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect > "$RUNNER_TEMP/android-emulator.log" 2>&1 &
+          emulator_pid=$!
+          trap 'result=$?; if [[ "$result" -ne 0 ]]; then tail -80 "$RUNNER_TEMP/android-emulator.log"; timeout 5 adb logcat -b crash -d || true; fi; kill "$emulator_pid" 2>/dev/null || true' EXIT
+          export emulator_pid
+          timeout 300 bash -c '
+            until [[ "$(timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" == 1 ]]; do
+              kill -0 "$emulator_pid" || exit 1
+              sleep 3
+            done
+          '
+          adb shell input keyevent 82
+          adb install android/app/build/outputs/apk/debug/app-debug.apk
+          activity='com.roxenas.adhikaarai/.MainActivity'
+          adb shell am start -W -n "$activity" | tee "$RUNNER_TEMP/adhikaar-activity.log"
+          grep -q '^Status: ok' "$RUNNER_TEMP/adhikaar-activity.log"
+          sleep 3
+          adb shell pidof com.roxenas.adhikaarai
+          adb shell dumpsys activity activities > "$RUNNER_TEMP/adhikaar-activities.log"
+          grep -F "$activity" "$RUNNER_TEMP/adhikaar-activities.log" | grep -E 'topResumedActivity|mResumedActivity'
+          # A resumed Activity can still be displaying a blank or misconfigured WebView.
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            for attempt in {1..35}; do
+              if timeout 8 adb shell uiautomator dump /sdcard/adhikaar-ui.xml >/dev/null &&
+                timeout 5 adb exec-out cat /sdcard/adhikaar-ui.xml > "$RUNNER_TEMP/signin.xml" &&
+                grep -Fq "Email Address" "$RUNNER_TEMP/signin.xml" &&
+                grep -Fq "Forgot password?" "$RUNNER_TEMP/signin.xml"; then
+                echo "The staging WebView reached the signed-out account form."
+                exit 0
+              fi
+              sleep 2
+            done
+            echo "::error::The staging app did not render the sign-in and recovery controls."
+            exit 1
+          fi
+      - name: Save Android staging APK
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v6
+        with:
+          name: adhikaar-android-staging
+          path: main/artifacts/adhikaar/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  ios:
+    needs: build
+    runs-on: macos-26
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: main/artifacts/adhikaar
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24.21.0'
+      - name: Install locked dependencies
+        run: corepack pnpm install --frozen-lockfile --prod=false
+      - name: Build and sync iOS assets
+        env:
+          VITE_API_BASE_URL: ${{ inputs.android_api_origin || 'https://api.example.com' }}
+          VITE_LEGAL_OPERATOR_NAME: ${{ vars.VITE_LEGAL_OPERATOR_NAME }}
+          VITE_LEGAL_REGISTERED_ADDRESS: ${{ vars.VITE_LEGAL_REGISTERED_ADDRESS }}
+          VITE_LEGAL_SUPPORT_EMAIL: ${{ vars.VITE_LEGAL_SUPPORT_EMAIL }}
+          VITE_LEGAL_SUPPORT_PHONE: ${{ vars.VITE_LEGAL_SUPPORT_PHONE }}
+          VITE_LEGAL_GRIEVANCE_OFFICER: ${{ vars.VITE_LEGAL_GRIEVANCE_OFFICER }}
+          VITE_LEGAL_GRIEVANCE_EMAIL: ${{ vars.VITE_LEGAL_GRIEVANCE_EMAIL }}
+          VITE_LEGAL_GRIEVANCE_PHONE: ${{ vars.VITE_LEGAL_GRIEVANCE_PHONE }}
+          VITE_LEGAL_PRIVACY_EMAIL: ${{ vars.VITE_LEGAL_PRIVACY_EMAIL }}
+        run: |
+          node ../../scripts/configure-ios-api-domain.mjs
+          corepack pnpm run build
+          corepack pnpm exec cap sync ios
+          plutil -lint ios/App/App/Info.plist
+          expected_host="$(node -p 'new URL(process.env.VITE_API_BASE_URL).hostname')"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :WKAppBoundDomains:0' ios/App/App/Info.plist)" = "$expected_host"
+      - name: Compile iPhone simulator app
+        run: |
+          xcodebuild -version
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/adhikaar-ios" \
+            CODE_SIGN_IDENTITY=- build
+          test -f "$RUNNER_TEMP/adhikaar-ios/Build/Products/Debug-iphonesimulator/App.app/public/index.html"
+      - name: Install and launch iOS app in simulator
+        shell: bash
+        timeout-minutes: 18
+        run: |
+          app="$RUNNER_TEMP/adhikaar-ios/Build/Products/Debug-iphonesimulator/App.app"
+          device="$(xcrun simctl list devices available -j | node -e '
+            const { devices } = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+            const choice = Object.entries(devices).reverse()
+              .filter(([runtime]) => runtime.includes(".iOS-"))
+              .flatMap(([, entries]) => entries)
+              .find(({ name, isAvailable }) => isAvailable && name.startsWith("iPhone"));
+            if (!choice) throw new Error("No available iPhone simulator was found");
+            console.log(choice.udid);
+          ')"
+          simctl() {
+            node -e '
+              const [seconds, ...args] = process.argv.slice(1);
+              const result = require("node:child_process").spawnSync("xcrun", ["simctl", ...args], {
+                timeout: Number(seconds) * 1000, killSignal: "SIGKILL", stdio: "inherit",
+              });
+              if (result.error) console.error(result.error.message);
+              process.exitCode = result.status ?? 1;
+            ' "$@"
+          }
+          trap 'simctl 20 shutdown "$device" >/dev/null 2>&1 || true' EXIT
+          echo "Booting iPhone simulator $device"
+          simctl 240 bootstatus "$device" -b
+          echo "Installing Adhikaar.AI"
+          simctl 120 install "$device" "$app"
+          bundle=com.roxenas.adhikaarai
+          echo "Launching Adhikaar.AI"
+          # Shared macOS runners can stall during the first launch after boot.
+          # Give CoreSimulator time to settle, then retry once if it fails to launch.
+          launch_log="$RUNNER_TEMP/adhikaar-ios-launch.log"
+          if ! simctl 240 launch --terminate-running-process "$device" "$bundle" | tee "$launch_log"; then
+            echo "::warning::Initial iOS simulator launch failed; attempting one clean relaunch."
+            simctl 30 terminate "$device" "$bundle" || true
+            simctl 120 bootstatus "$device"
+            simctl 240 launch --terminate-running-process "$device" "$bundle" | tee "$launch_log"
+          fi
+          grep -E "^com\.roxenas\.adhikaarai: [0-9]+$" "$launch_log"
+          sleep 3
+          # A successful termination confirms the app stayed alive after launch.
+          simctl 30 terminate "$device" "$bundle"
+      - name: Package iOS staging simulator app
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          app="$RUNNER_TEMP/adhikaar-ios/Build/Products/Debug-iphonesimulator/App.app"
+          ditto -c -k --sequesterRsrc --keepParent "$app" "$RUNNER_TEMP/adhikaar-ios-staging-simulator.zip"
+          unzip -tq "$RUNNER_TEMP/adhikaar-ios-staging-simulator.zip"
+      - name: Save iOS staging simulator app
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v6
+        with:
+          name: adhikaar-ios-staging-simulator
+          path: ${{ runner.temp }}/adhikaar-ios-staging-simulator.zip
+          if-no-files-found: error
+          retention-days: 7
+      - name: Verify iPhone release archive
+        run: |
+          archive="$RUNNER_TEMP/Adhikaar.xcarchive"
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/adhikaar-ios" \
+            -archivePath "$archive" CODE_SIGNING_ALLOWED=NO archive
+          app="$archive/Products/Applications/App.app"
+          test -s "$app/App"
+          test -s "$app/public/index.html"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")" = com.roxenas.adhikaarai

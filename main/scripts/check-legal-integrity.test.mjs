@@ -1,0 +1,101 @@
+import { contactEmailLink, isProductionContactAddress } from "../lib/api-zod/src/contact-email.ts";
+import assert from "node:assert/strict";
+import test from "node:test";
+import { reviewedModelBaseUrl } from "../artifacts/api-server/src/lib/ai-provider-url.ts";
+import { containsExplicitChatSecret } from "../artifacts/api-server/src/lib/chat-privacy.ts";
+import { sanitizeLegalAnswer } from "../artifacts/api-server/src/lib/legal-answer-integrity.ts";
+import { legalSourceNeedsReview, legalSourceReviewCutoff } from "../artifacts/api-server/src/lib/legal-source-freshness.ts";
+import { legalSourceReviewDigest } from "../artifacts/api-server/src/lib/legal-source-integrity.ts";
+
+test("an answer requires at least one citation from the retrieved set", () => {
+  assert.equal(sanitizeLegalAnswer("Uncited answer", 2), null);
+  assert.equal(sanitizeLegalAnswer("Wrong references [0] and [3]", 2), null);
+  assert.equal(sanitizeLegalAnswer("Supported marker [2] and unknown [3]", 2),
+    "Supported marker [2] and unknown [unverified source reference]");
+});
+
+test("the answer sanitizer removes common model-generated links", () => {
+  const answer = sanitizeLegalAnswer("See [site](https://example.test), https://example.test and ![image](https://example.test/p.png). [1]", 1);
+  assert.ok(answer);
+  assert.doesNotMatch(answer, /example\.test/);
+  assert.match(answer, /\[1\]/);
+});
+
+test("source approval binds metadata and every ordered excerpt", () => {
+  const source = { title: "Synthetic Act", citation: "Example", officialUrl: "https://example.test",
+    jurisdiction: "India", sourceAsOf: "Fixture version" };
+  const first = { ordinal: 0, section: "1", heading: "First", content: "Synthetic first passage" };
+  const second = { ordinal: 1, section: "1", heading: "Second", content: "Synthetic second passage" };
+  const digest = legalSourceReviewDigest(source, [first, second]);
+  assert.equal(legalSourceReviewDigest(source, [second, first]), digest);
+  assert.notEqual(legalSourceReviewDigest({ ...source, sourceAsOf: "Changed version" }, [first, second]), digest);
+  assert.notEqual(legalSourceReviewDigest(source, [first, { ...second, content: "Changed text" }]), digest);
+});
+
+test("expired, missing and future reviews require a new review", () => {
+  const now = new Date("2026-12-16T12:00:00Z");
+  const cutoff = legalSourceReviewCutoff(now);
+  assert.equal(legalSourceNeedsReview(now, now), false);
+  assert.equal(legalSourceNeedsReview(cutoff, now), true);
+  assert.equal(legalSourceNeedsReview(new Date(now.getTime() + 1), now), true);
+  assert.equal(legalSourceNeedsReview(null, now), true);
+});
+
+test("legal chat blocks labelled credentials without rejecting ordinary legal questions", () => {
+  for (const content of [
+    "Aadhaar number: 0000 0000 0000",
+    "Aadhar card no. 0000-0000-0000",
+    "आधार नंबर: ०००० ०००० ००००",
+    "OTP is 000000",
+    "verification code: 0000",
+    "password = fixture-secret",
+    "UPI PIN: 0000",
+    "api_key: fixture-key",
+    "Aadhaar: ১২৩৪ ৫৬৭৮ ৯০১২",
+    "Aadhaar: ૧૨૩૪ ૫૬૭૮ ૯૦૧૨",
+    "आधार नंबर १२३४\u200b५६७८\u200f९०१२",
+    "OTP is ௧௨௩ ௪௫௬",
+    "UPI PIN is 1234",
+    "CVV 123",
+    "PAN card no. ABCDE1234F",
+    "rzp_test_FixtureOnly1234",
+    "client_secret = synthetic",
+    "RAZORPAY_KEY_SECRET=synthetic-test-value",
+    "postgresql://fixture:synthetic@example.invalid/db",
+    "Authorization: Bearer synthetic.token.fixture",
+  ]) assert.equal(containsExplicitChatSecret(content), true, content);
+  for (const content of [
+    "Can a landlord demand my Aadhaar number?",
+    "What are my rights if someone asks for my OTP?",
+    "How do I report password theft?",
+    "Do I need a PAN card to file a complaint?",
+    "Is it legal to ask for a UPI PIN?",
+    "What is the court jurisdiction for postal PIN 110001?",
+    "What is the appeal procedure for case 123456789012?",
+  ]) assert.equal(containsExplicitChatSecret(content), false, content);
+});
+test("model endpoints require HTTPS in production and reject embedded credentials", () => {
+  assert.equal(reviewedModelBaseUrl("https://provider.example/v1", true), "https://provider.example/v1");
+  assert.equal(reviewedModelBaseUrl("http://127.0.0.1:8000/v1", false), "http://127.0.0.1:8000/v1");
+  for (const input of [
+    "http://provider.example/v1", "http://127.0.0.1:8000/v1",
+    "https://user:password@provider.example/v1", "https://provider.example/v1?key=test",
+    "https://provider.example/v1#fragment", "not a url", undefined,
+  ]) assert.equal(reviewedModelBaseUrl(input, true), null);
+  assert.equal(reviewedModelBaseUrl("http://provider.example/v1", false), null);
+});
+
+
+
+test("published contact links and production mailbox checks agree", () => {
+  for (const address of [
+    "privacy@adhikaar.example", "help@foo.example.com", "user@local.invalid", "x@local.test",
+    "abc..def@company.in", "support@-company.in", "support@company..in", "help@domain.in?subject=data",
+    "help@company.in\r\nBcc:other@company.in", "a".repeat(65) + "@company.in",
+  ]) {
+    assert.equal(isProductionContactAddress(address), false, address);
+    assert.equal(contactEmailLink(address), undefined, address);
+  }
+  assert.equal(isProductionContactAddress("help+pilot@support.company.in"), true);
+  assert.equal(contactEmailLink("help+pilot@support.company.in"), "mailto:help%2Bpilot@support.company.in");
+});

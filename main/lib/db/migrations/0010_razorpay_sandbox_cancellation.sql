@@ -1,0 +1,1 @@
+ALTER TABLE "razorpay_subscriptions" ADD COLUMN "cancelled_at" timestamp with time zone;
