@@ -46,7 +46,7 @@ export default function AuthPage() {
     setAcceptedTerms(false);
     setAcknowledgedPrivacyNotice(false);
     setLegalAcceptanceRequired(false);
-  }, [email, tab, forgotPassword, resendMode]);
+  }, [email, tab, role, forgotPassword, resendMode]);
 
   useEffect(() => {
     if (tab !== "signup" && !requestingAccountEmail) return;
@@ -96,7 +96,7 @@ export default function AuthPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (requestingAccountEmail && (checkingSignup || accountEmailAvailable !== true)) return;
+    if (loading || (requestingAccountEmail && (checkingSignup || accountEmailAvailable !== true))) return;
     setLoading(true);
     try {
       const legalAcceptance = {
@@ -206,6 +206,7 @@ export default function AuthPage() {
             {(["login", "signup"] as Tab[]).map((t) => (
               <button
                 key={t}
+                disabled={loading}
                 className={`flex-1 py-3.5 text-sm font-semibold capitalize transition-colors ${
                   tab === t
                     ? "text-primary border-b-2 border-primary bg-primary/5"
@@ -218,7 +219,8 @@ export default function AuthPage() {
             ))}
           </div>}
 
-          <form onSubmit={handleSubmit} className="p-6 space-y-4">
+          <form onSubmit={handleSubmit} aria-busy={loading}>
+            <fieldset disabled={loading} className="min-w-0 p-6 space-y-4">
             {resendMode && <div className="space-y-1"><h2 className="text-lg font-semibold">Request a new verification email</h2><p className="text-sm text-muted-foreground">Enter the email address you used to create your account.</p></div>}
             {forgotPassword && <div className="space-y-1"><h2 className="text-lg font-semibold">Forgot your password?</h2><p className="text-sm text-muted-foreground">Enter your account email and we’ll send a reset link if an account exists.</p></div>}
             {/* Role selector — signup only */}
@@ -230,6 +232,7 @@ export default function AuthPage() {
                     <button
                       type="button"
                       key={r}
+                      aria-pressed={role === r}
                       onClick={() => setRole(r)}
                       className={`flex flex-col items-center gap-2 p-4 rounded-xl border-2 transition-all ${
                         role === r
@@ -371,6 +374,7 @@ export default function AuthPage() {
                 {tab === "login" ? "Sign up" : "Sign in"}
               </button>
             </p>}
+            </fieldset>
           </form>
         </div>
 
