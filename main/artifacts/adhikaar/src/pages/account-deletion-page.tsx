@@ -5,7 +5,8 @@ import { contactEmailLink, legalContact } from "@/lib/legal-contact";
 
 export default function AccountDeletionPage() {
   const { user } = useAuth();
-  const privacyLink = contactEmailLink(legalContact.privacyEmail);
+  const deletionEmail = contactEmailLink(legalContact.privacyEmail) ? legalContact.privacyEmail : legalContact.supportEmail;
+  const deletionLink = contactEmailLink(deletionEmail);
 
   return (
     <main className="min-h-screen bg-background px-5 py-10 text-foreground">
@@ -29,11 +30,11 @@ export default function AccountDeletionPage() {
             {" "}or check <Link className="text-primary underline" href="/support">Support &amp; Contact</Link> for help.
           </p>
         )}
-        {privacyLink && (
+        {deletionLink && (
           <p className="text-sm leading-6 text-muted-foreground">
-            For help with deletion, email{" "}
-            <a className="text-primary underline" href={privacyLink}>{legalContact.privacyEmail}</a>{" "}
-            from your account address. Keep your password and verification codes private.
+            To request account deletion by email, contact{" "}
+            <a className="text-primary underline" href={deletionLink + "?subject=Account%20deletion%20request"}>{deletionEmail}</a>{" "}
+            from your account address. Leave out passwords, verification codes, identity documents and case details.
           </p>
         )}
       </section>
