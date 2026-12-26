@@ -41,6 +41,13 @@ export default function AuthPage() {
   const [, setLocation] = useLocation();
   const { toast } = useToast();
 
+  // Consent belongs to one account and one sign-in or registration flow.
+  useEffect(() => {
+    setAcceptedTerms(false);
+    setAcknowledgedPrivacyNotice(false);
+    setLegalAcceptanceRequired(false);
+  }, [email, tab, forgotPassword, resendMode]);
+
   useEffect(() => {
     if (tab !== "signup" && !requestingAccountEmail) return;
     let active = true;
@@ -275,7 +282,7 @@ export default function AuthPage() {
                 id="email"
                 type="email"
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                onChange={(e) => { setEmail(e.target.value); setNotice(""); setVerificationEmail(""); }}
                 placeholder="you@example.com"
                 required
                 className="bg-input border-border"
@@ -352,7 +359,7 @@ export default function AuthPage() {
               )}
             </Button>
 
-            {resendMode ? <p className="text-center text-xs"><button type="button" className="text-primary hover:underline" onClick={() => { setResendMode(false); setNotice(""); setLocation("/auth", { replace: true }); }}>Back to sign in</button></p> : forgotPassword ? <p className="text-center text-xs text-muted-foreground pt-1"><button type="button" className="text-primary hover:underline font-medium" onClick={() => { setForgotPassword(false); setNotice(""); setAcceptedTerms(false); setAcknowledgedPrivacyNotice(false); setLegalAcceptanceRequired(false); setLocation("/auth", { replace: true }); }}>Back to sign in</button></p> : tab === "login" ? <p className="text-right text-xs"><button type="button" className="text-primary hover:underline" onClick={() => { setForgotPassword(true); setNotice(""); setVerificationEmail(""); setAcceptedTerms(false); setAcknowledgedPrivacyNotice(false); setLegalAcceptanceRequired(false); }}>Forgot password?</button></p> : null}
+            {resendMode ? <p className="text-center text-xs"><button type="button" className="text-primary hover:underline" onClick={() => { setResendMode(false); setNotice(""); setLocation("/auth", { replace: true }); }}>Back to sign in</button></p> : forgotPassword ? <p className="text-center text-xs text-muted-foreground pt-1"><button type="button" className="text-primary hover:underline font-medium" onClick={() => { setForgotPassword(false); setNotice(""); setLocation("/auth", { replace: true }); }}>Back to sign in</button></p> : tab === "login" ? <p className="text-right text-xs"><button type="button" className="text-primary hover:underline" onClick={() => { setForgotPassword(true); setNotice(""); setVerificationEmail(""); }}>Forgot password?</button></p> : null}
 
             {!forgotPassword && !resendMode && <p className="text-center text-xs text-muted-foreground pt-1">
               {tab === "login" ? "Don't have an account? " : "Already have an account? "}
