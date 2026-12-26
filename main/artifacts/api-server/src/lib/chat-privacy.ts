@@ -9,14 +9,30 @@ const accessToken = /\b(?:bearer\s+[a-z0-9._~+/-]{16,}|sk-(?:proj-)?[a-z0-9_-]{2
 
 // Normalize decimal digits used by the app's supported Indian scripts before matching.
 const zeroes = [0x0966, 0x09e6, 0x0a66, 0x0ae6, 0x0b66, 0x0be6, 0x0c66, 0x0ce6, 0x0d66, 0x0660, 0x06f0];
-export function containsExplicitChatSecret(content: string): boolean {
-  const normalized = content.normalize("NFKC")
+function normalizeSensitiveText(content: string): string {
+  return content.normalize("NFKC")
     .replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/gu, "")
     .replace(/\p{Nd}/gu, digit => {
       const code = digit.codePointAt(0)!;
       const zero = zeroes.find(base => code >= base && code < base + 10);
       return zero === undefined ? digit : String(code - zero);
     });
+}
+
+function matchesSecret(normalized: string): boolean {
   return [labelledAadhaar, labelledOtp, assignedSecret, labelledPan, paymentKey, connectionUrl, accessToken]
     .some(pattern => pattern.test(normalized));
+}
+
+export function containsExplicitChatSecret(content: string): boolean {
+  return matchesSecret(normalizeSensitiveText(content));
+}
+
+// Enrollment fields have a narrow purpose. Reject standalone identity-number
+// formats even without a label, while allowing ordinary DL/1234/2010 IDs.
+export function containsPrivateEnrollmentData(content: string): boolean {
+  const normalized = normalizeSensitiveText(content);
+  return matchesSecret(normalized)
+    || /(?:^|[^0-9])\d{4}[\s-]?\d{4}[\s-]?\d{4}(?!\d)/u.test(normalized)
+    || /\b[a-z]{5}\d{4}[a-z]\b/iu.test(normalized);
 }

@@ -183,7 +183,16 @@ jobs:
           openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
             -subj /CN=127.0.0.1 -addext subjectAltName=IP:127.0.0.1 \
             -keyout "$RUNNER_TEMP/pilot-key.pem" -out "$RUNNER_TEMP/pilot-cert.pem"
-          BASE_URL="$base" node scripts/check-ci-enrollment-approval.mjs
+          # Exercise discovery with synthetic enrollment data only in the disposable CI database.
+          kill "$server_pid"
+          wait "$server_pid" || true
+          server_pid=
+          LAWYER_DIRECTORY_ENABLED=true start_smoke_server
+          LAWYER_DIRECTORY_ENABLED=true BASE_URL="$base" node scripts/check-ci-enrollment-approval.mjs
+          kill "$server_pid"
+          wait "$server_pid" || true
+          server_pid=
+          start_smoke_server
           pnpm --filter @workspace/scripts exec tsx ../scripts/check-ci-razorpay-reconciliation.mjs
           node scripts/check-ci-legal-chat.mjs "$RUNNER_TEMP/pilot-key.pem" "$RUNNER_TEMP/pilot-cert.pem"
           BASE_URL="$base" node scripts/check-ci-mobile-sessions.mjs \

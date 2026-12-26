@@ -2,9 +2,47 @@ import { Router, type IRouter } from "express";
 import { and, arrayContains, asc, desc, eq } from "drizzle-orm";
 import { db, users, lawyerProfiles, connections } from "@workspace/db";
 import { activePlan, planEntitlements, type AccountRole } from "../plans";
+import { PRACTICE_AREAS, INDIAN_STATES } from "../lib/lawyer-profile-options";
+import { containsPrivateEnrollmentData } from "../lib/chat-privacy";
 import { isLawyerDirectoryEnabled, sendLawyerDirectoryUnavailable } from "../lib/lawyer-directory-gate";
 
 const router: IRouter = Router();
+
+// Both public endpoints share this allowlist. Enrollment fields belong to the private review flow.
+const publicLawyerFields = {
+  userId: users.id,
+  name: users.name,
+  verified: lawyerProfiles.verified,
+  yearsPractice: lawyerProfiles.yearsPractice,
+  profilePicUrl: lawyerProfiles.profilePicUrl,
+  consultationFee: lawyerProfiles.consultationFee,
+  bio: lawyerProfiles.bio,
+  city: lawyerProfiles.city,
+  state: lawyerProfiles.state,
+  practiceAreas: lawyerProfiles.practiceAreas,
+} as const;
+
+type DirectoryRow = {
+  userId: number; name: string; bio: string | null; city: string | null;
+  state: string | null; practiceAreas: string[]; profilePicUrl: string | null;
+};
+const photoId = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+// Legacy rows may predate validation. Omit risky public text on read without
+// overwriting the lawyer's private copy or changing result limits or order.
+function directoryProfile<T extends DirectoryRow>(row: T) {
+  const prefix = `/api/storage/objects/uploads/${row.userId}/`;
+  return {
+    ...row,
+    state: row.state && INDIAN_STATES.has(row.state) ? row.state : null,
+    practiceAreas: row.practiceAreas.filter(area => PRACTICE_AREAS.has(area)),
+    profilePicUrl: row.profilePicUrl?.startsWith(prefix) && photoId.test(row.profilePicUrl.slice(prefix.length))
+      ? row.profilePicUrl : null,
+    name: containsPrivateEnrollmentData(row.name) ? "Advocate" : row.name,
+    bio: row.bio && containsPrivateEnrollmentData(row.bio) ? null : row.bio,
+    city: row.city && containsPrivateEnrollmentData(row.city) ? null : row.city,
+  };
+}
 
 router.get("/lawyers", async (req, res): Promise<void> => {
   if (!isLawyerDirectoryEnabled()) { sendLawyerDirectoryUnavailable(res); return; }
@@ -33,25 +71,13 @@ router.get("/lawyers", async (req, res): Promise<void> => {
       ? planEntitlements(viewerRole, viewerTier).lawyersPerSearch
       : 100;
 
-    const filters = [eq(lawyerProfiles.verified, true)];
+    const filters = [eq(lawyerProfiles.verified, true), eq(lawyerProfiles.verificationStatus, "verified")];
     if (stateFilter) filters.push(eq(lawyerProfiles.state, stateFilter));
     if (areaFilter) filters.push(arrayContains(lawyerProfiles.practiceAreas, [areaFilter]));
 
     // Match the requested filters first, then sort by years in practice. Plan tier
     // only limits how many results are returned; it never changes their order.
-    const ranked = await db.select({
-      userId: users.id,
-      name: users.name,
-      barCouncil: lawyerProfiles.barCouncil,
-      verified: lawyerProfiles.verified,
-      yearsPractice: lawyerProfiles.yearsPractice,
-      profilePicUrl: lawyerProfiles.profilePicUrl,
-      consultationFee: lawyerProfiles.consultationFee,
-      bio: lawyerProfiles.bio,
-      city: lawyerProfiles.city,
-      state: lawyerProfiles.state,
-      practiceAreas: lawyerProfiles.practiceAreas,
-    }).from(lawyerProfiles)
+    const ranked = await db.select(publicLawyerFields).from(lawyerProfiles)
       .innerJoin(users, eq(users.id, lawyerProfiles.userId))
       .where(and(...filters))
       .orderBy(desc(lawyerProfiles.yearsPractice), asc(users.id))
@@ -60,19 +86,7 @@ router.get("/lawyers", async (req, res): Promise<void> => {
     res.set("X-Plan-Tier", viewerTier);
     res.set("X-Plan-Result-Limit", String(resultLimit));
     res.set("X-Directory-Has-More", String(ranked.length > resultLimit));
-    res.json(ranked.slice(0, resultLimit).map((row) => ({
-      userId: row.userId,
-      name: row.name,
-      barCouncil: row.barCouncil,
-      verified: row.verified,
-      yearsPractice: row.yearsPractice,
-      profilePicUrl: row.profilePicUrl,
-      consultationFee: row.consultationFee,
-      bio: row.bio,
-      city: row.city,
-      state: row.state,
-      practiceAreas: row.practiceAreas,
-    })));
+    res.json(ranked.slice(0, resultLimit).map(directoryProfile));
   } catch (err) {
     req.log.error({ err });
     res.status(500).json({ error: "Internal server error" });
@@ -85,23 +99,10 @@ router.get("/lawyers/:id", async (req, res): Promise<void> => {
   const viewerUserId = req.session?.userId;
 
   try {
-    const [row] = await db
-      .select({
-        userId: users.id,
-        name: users.name,
-        barCouncil: lawyerProfiles.barCouncil,
-        verified: lawyerProfiles.verified,
-        yearsPractice: lawyerProfiles.yearsPractice,
-        profilePicUrl: lawyerProfiles.profilePicUrl,
-        consultationFee: lawyerProfiles.consultationFee,
-        bio: lawyerProfiles.bio,
-        city: lawyerProfiles.city,
-        state: lawyerProfiles.state,
-        practiceAreas: lawyerProfiles.practiceAreas,
-      })
+    const [row] = await db.select(publicLawyerFields)
       .from(lawyerProfiles)
       .innerJoin(users, eq(users.id, lawyerProfiles.userId))
-      .where(and(eq(lawyerProfiles.userId, lawyerUserId), eq(lawyerProfiles.verified, true)));
+      .where(and(eq(lawyerProfiles.userId, lawyerUserId), eq(lawyerProfiles.verified, true), eq(lawyerProfiles.verificationStatus, "verified")));
 
     if (!row) { res.status(404).json({ error: "Lawyer not found" }); return; }
 
@@ -114,7 +115,7 @@ router.get("/lawyers/:id", async (req, res): Promise<void> => {
     }
 
     res.json({
-      ...row,
+      ...directoryProfile(row),
       isConnected,
     });
   } catch (err) {

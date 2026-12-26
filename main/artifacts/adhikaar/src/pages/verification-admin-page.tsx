@@ -9,6 +9,7 @@ import { useAuth } from "@/contexts/AuthContext";
 interface PendingLawyer {
   userId: number;
   name: string;
+  requiresCorrection?: boolean;
   barId: string | null;
   barCouncil: string | null;
   submittedAt: string | null;
@@ -187,7 +188,7 @@ export default function VerificationAdminPage() {
                       <p className="mt-1 text-sm text-muted-foreground">{lawyer.barCouncil || "Bar Council not supplied"}</p>
                       <p className="text-sm font-medium">Enrollment ID: {lawyer.barId || "Not supplied"}</p>
                     </div>
-                    <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-xs text-amber-200">Pending</span>
+                    <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-xs text-amber-200">{lawyer === approvedLawyer ? "Approved" : "Pending"}</span>
                   </div>
                   {lawyer.submittedAt && <p className="text-xs text-muted-foreground">Submitted {new Date(lawyer.submittedAt).toLocaleString("en-IN")}</p>}
                   <div className="space-y-2">
@@ -213,9 +214,10 @@ export default function VerificationAdminPage() {
                     />
                   </div>
                   <Textarea
+                    aria-label="Decision reason shared with the lawyer"
                     value={notes[reviewKey(lawyer)] ?? ""}
                     onChange={(event) => setNotes((current) => ({ ...current, [reviewKey(lawyer)]: event.target.value.slice(0, 1000) }))}
-                    placeholder="Required reason for this decision"
+                    placeholder="Required reason shared with the lawyer. Keep private evidence and identity numbers out of this note."
                     className="bg-input border-border min-h-20"
                     maxLength={1000}
                   />
@@ -232,12 +234,12 @@ export default function VerificationAdminPage() {
                         type="checkbox"
                         className="mt-0.5 accent-primary"
                         checked={confirmedMatches[reviewKey(lawyer)] === true}
-                        disabled={busyId !== null || !evidenceTypes[reviewKey(lawyer)] || evidenceTypes[reviewKey(lawyer)] === "no_public_source"}
+                        disabled={busyId !== null || lawyer.requiresCorrection || !evidenceTypes[reviewKey(lawyer)] || evidenceTypes[reviewKey(lawyer)] === "no_public_source"}
                         onChange={(event) => setConfirmedMatches(current => ({ ...current, [reviewKey(lawyer)]: event.target.checked }))}
                       />
                       I confirmed that the applicant’s name, enrollment ID, and current status match the State Bar Council record.
                     </label>
-                    <Button onClick={() => void review(lawyer, "verified")} disabled={busyId !== null || !confirmedMatches[reviewKey(lawyer)] || evidenceTypes[reviewKey(lawyer)] === "no_public_source"} className="gap-2"><ClipboardCheck className="h-4 w-4" /> Approve</Button>
+                    <Button onClick={() => void review(lawyer, "verified")} disabled={busyId !== null || lawyer.requiresCorrection || !confirmedMatches[reviewKey(lawyer)] || evidenceTypes[reviewKey(lawyer)] === "no_public_source"} className="gap-2"><ClipboardCheck className="h-4 w-4" /> Approve</Button>
                     <Button variant="outline" onClick={() => void review(lawyer, "needs_changes")} disabled={busyId !== null}>Request changes</Button>
                     <Button variant="destructive" onClick={() => void review(lawyer, "rejected")} disabled={busyId !== null}>Reject</Button>
                   </div>}

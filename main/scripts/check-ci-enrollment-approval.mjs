@@ -50,6 +50,17 @@ async function account(role, staff = false) {
 try {
   const staff = await account("citizen", true);
   const lawyers = [await account("lawyer"), await account("lawyer")];
+  const read = (path, cookie) => request(path, undefined, cookie, "GET");
+  for (const fields of [
+    { barId: "२३४५ ६७८९ ०१२३" }, { barId: "DL/12\u200b34/2010" },
+    { barCouncil: "PAN ABCDE1234F" }, { barCouncil: "OTP: 432123" },
+  ]) {
+    const rejected = await request("/verification/lawyer/submit", { barId: "DL/1234/2010", barCouncil: "Synthetic Council", ...fields }, lawyers[0].cookie);
+    assert.equal(rejected.status, 400);
+    await rejected.body?.cancel();
+  }
+  const untouched = await db.query("select bar_id,bar_council,verification_status from lawyer_profiles where user_id=$1", [lawyers[0].id]);
+  assert.deepEqual(untouched.rows[0], { bar_id: null, bar_council: null, verification_status: "unverified" });
   const submissions = await Promise.all(lawyers.map(async (lawyer, index) => {
     const response = await request("/verification/lawyer/submit", {
       barId: index === 0 ? enrollment : enrollment.toUpperCase().replace("/", " / "),
@@ -58,6 +69,18 @@ try {
     assert.equal(response.status, 200);
     return response.json();
   }));
+  const pendingQueue = await read("/verification/lawyers/pending", staff.cookie);
+  assert.equal(pendingQueue.status, 200);
+  assert.ok((await pendingQueue.json()).some(row => row.userId === lawyers[0].id && row.barId === enrollment && row.barCouncil === "Synthetic Council"));
+  for (const fields of [{ note: "Aadhaar: 2345 6789 0123" }, { evidenceReference: "API_KEY=fixture-only" }]) {
+    const decision = await request("/verification/lawyer/" + lawyers[0].id + "/review", {
+      status: "verified", expectedRevision: submissions[0].submittedAt, confirmedEnrollmentMatch: true,
+      evidenceType: "state_council_confirmation", evidenceReference: "Synthetic CI evidence",
+      note: "Synthetic decision", ...fields,
+    }, staff.cookie);
+    assert.equal(decision.status, 400);
+    await decision.body?.cancel();
+  }
   const approvals = await Promise.all(lawyers.map((lawyer, index) =>
     request("/verification/lawyer/" + lawyer.id + "/review", {
       status: "verified", expectedRevision: submissions[index].submittedAt,
@@ -80,7 +103,76 @@ try {
   assert.equal(audit.total, 1);
   console.log("Concurrent duplicate lawyer approvals produce one approved account and one audit decision.");
   const lawyer = lawyers[approvals.findIndex(response => response.status === 200)];
+  const legacy = await account("lawyer");
+  const { rows: [old] } = await db.query(
+    "update lawyer_profiles set bar_id=$1,bar_council=$2,verification_status='pending',verification_submitted_at=now() where user_id=$3 returning verification_submitted_at",
+    ["2345 6789 0123", "Legacy Council", legacy.id],
+  );
+  const legacyQueue = await read("/verification/lawyers/pending", staff.cookie);
+  const hidden = (await legacyQueue.json()).find(entry => entry.userId === legacy.id);
+  assert.equal(hidden.requiresCorrection, true);
+  assert.equal(hidden.barId, null);
+  assert.equal(hidden.barCouncil, null);
+  assert.equal((await read("/verification/lawyers/pending", legacy.cookie)).status, 403);
+  const reviewLegacy = status => request("/verification/lawyer/" + legacy.id + "/review", {
+    status, expectedRevision: old.verification_submitted_at.toISOString(), evidenceType: "state_council_confirmation",
+    evidenceReference: "Synthetic CI evidence", note: "Please enter only the enrollment ID.", confirmedEnrollmentMatch: true,
+  }, staff.cookie);
+  const unsafeApproval = await reviewLegacy("verified");
+  assert.equal(unsafeApproval.status, 409);
+  assert.match((await unsafeApproval.json()).error, /corrected enrollment/i);
+  assert.equal((await reviewLegacy("needs_changes")).status, 200);
+  const corrected = await request("/verification/lawyer/submit", { barId: "DL/1234/2010", barCouncil: "Synthetic Council" }, legacy.cookie);
+  assert.equal(corrected.status, 200);
+  assert.equal((await corrected.json()).status, "pending");
+  console.log("Legacy private numbers block approval, allow a correction request and accept resubmission.");
   const citizen = await account("citizen");
+  const privateProfile = await (await read("/lawyer/profile", lawyer.cookie)).json();
+  assert.ok(privateProfile.barId && privateProfile.barCouncil);
+  const savePublic = body => request("/lawyer/profile", body, lawyer.cookie, "PUT");
+  for (const fields of [{ bio: "Aadhaar: 2345-6789-0123" }, { city: "Delhi OTP: 432123" }, { bio: "PAN ABCDE1234F" }]) {
+    const rejected = await savePublic(fields);
+    assert.equal(rejected.status, 400);
+    await rejected.body?.cancel();
+  }
+  const saved = await savePublic({ bio: "Civil practice since 2010", city: "Delhi", barId: "ignore", barCouncil: "Other Council" });
+  assert.equal(saved.status, 200);
+  const updated = await saved.json();
+  assert.equal(updated.barId, privateProfile.barId);
+  assert.equal(updated.barCouncil, privateProfile.barCouncil);
+  assert.equal(updated.bio, "Civil practice since 2010");
+  assert.equal(updated.verified, true);
+  if (process.env.LAWYER_DIRECTORY_ENABLED === "true") {
+    const before = await read("/lawyers/" + lawyer.id, citizen.cookie);
+    assert.equal(before.status, 200);
+    assert.equal((await before.json()).bio, "Civil practice since 2010");
+    await db.query("update lawyer_profiles set state=$1,practice_areas=$2,profile_pic_url=$3 where user_id=$4",
+      ["OTP: 123456", ["Criminal Law", "PAN ABCDE1234F"], "https://invalid.example/private", lawyer.id]);
+    // Simulate older public fields written before the privacy checks.
+    await db.query("update lawyer_profiles set bio=$1,city=$2 where user_id=$3", ["PAN ABCDE1234F", "OTP: 123456", lawyer.id]);
+    await db.query("update users set name=$1 where id=$2", ["Synthetic Aadhaar: 2345-6789-0123", lawyer.id]);
+    const detailPath = "/lawyers/" + lawyer.id;
+    const directory = await read("/lawyers", citizen.cookie);
+    const detail = await read(detailPath, citizen.cookie);
+    assert.equal(directory.status, 200);
+    assert.equal(detail.status, 200);
+    for (const record of [(await directory.json()).find(item => item.userId === lawyer.id), await detail.json()]) {
+      assert.equal(record.verified, true);
+      assert.equal(record.name, "Advocate");
+      assert.equal(record.bio, null);
+      assert.equal(record.city, null);
+      assert.equal(record.state, null);
+      assert.equal(record.profilePicUrl, null);
+      assert.deepEqual(record.practiceAreas, ["Criminal Law"]);
+      for (const key of ["barCouncil", "barId", "verificationNote", "verificationReviewedAt", "email", "evidenceReference"]) {
+        assert.ok(!(key in record), key + " must stay out of discovery");
+      }
+    }
+    console.log("Enabled directory list and detail withhold enrollment data from citizens.");
+  } else {
+    assert.equal((await read("/lawyers", citizen.cookie)).status, 503);
+    assert.equal((await read("/lawyers/" + lawyer.id, citizen.cookie)).status, 503);
+  }
   const pending = await account("citizen");
   const { rows: [profile] } = await db.query("select verification_reviewed_at from lawyer_profiles where user_id=$1", [lawyer.id]);
   const { rows: [active, waiting] } = await db.query(
@@ -91,7 +183,6 @@ try {
   const decide = id => request("/connections/" + id, { status: "connected" }, lawyer.cookie, "PUT");
   const thread = "/connections/" + active.id + "/messages";
   const send = cookie => request(thread, { content: "Synthetic question" }, cookie);
-  const read = (path, cookie) => request(path, undefined, cookie, "GET");
   assert.equal((await decide(active.id)).status, 200);
   assert.equal((await send(citizen.cookie)).status, 201);
   assert.equal((await (await read("/connections", lawyer.cookie)).json()).length, 2);
@@ -101,6 +192,10 @@ try {
     note: "Synthetic revocation",
   }, staff.cookie);
   assert.equal(revoked.status, 200);
+  if (process.env.LAWYER_DIRECTORY_ENABLED === "true") {
+    assert.equal((await read("/lawyers/" + lawyer.id, citizen.cookie)).status, 404);
+    assert.equal((await (await read("/lawyers", citizen.cookie)).json()).some(row => row.userId === lawyer.id), false);
+  }
   assert.deepEqual(await (await read("/connections", lawyer.cookie)).json(), []);
   assert.equal((await decide(waiting.id)).status, 403);
   assert.equal((await read(thread, lawyer.cookie)).status, 403);

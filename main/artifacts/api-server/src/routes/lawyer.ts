@@ -2,24 +2,12 @@ import { Router, type IRouter } from "express";
 import { and, count, eq } from "drizzle-orm";
 import { db, lawyerProfiles, lawyerCases, users } from "@workspace/db";
 import { InvalidProfileImageError, ObjectNotFoundError, ObjectStorageService, StorageConfigurationError } from "../lib/objectStorage";
+import { PRACTICE_AREAS, INDIAN_STATES } from "../lib/lawyer-profile-options";
+import { containsPrivateEnrollmentData } from "../lib/chat-privacy";
 import { enforceRateLimits } from "./rate-limit";
 
 const router: IRouter = Router();
 const objectStorageService = new ObjectStorageService();
-const PRACTICE_AREAS = new Set([
-  "Criminal Law", "Civil Law", "Family Law & Divorce", "Property & Real Estate",
-  "Consumer Protection", "Labour & Employment", "Corporate & Business",
-  "Constitutional Law", "Cyber Law", "RTI & Public Law", "Domestic Violence",
-  "Debt Recovery", "Tax Law", "Intellectual Property",
-]);
-const INDIAN_STATES = new Set([
-  "Andhra Pradesh", "Arunachal Pradesh", "Assam", "Bihar", "Chhattisgarh", "Goa", "Gujarat",
-  "Haryana", "Himachal Pradesh", "Jharkhand", "Karnataka", "Kerala", "Madhya Pradesh",
-  "Maharashtra", "Manipur", "Meghalaya", "Mizoram", "Nagaland", "Odisha", "Punjab", "Rajasthan",
-  "Sikkim", "Tamil Nadu", "Telangana", "Tripura", "Uttar Pradesh", "Uttarakhand", "West Bengal",
-  "Delhi", "Chandigarh", "Jammu and Kashmir", "Ladakh", "Puducherry",
-]);
-
 function isSafeText(value: unknown, maxLength: number): value is string | null {
   return value === null || (typeof value === "string" && value.length <= maxLength
     && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value));
@@ -82,6 +70,10 @@ router.put("/lawyer/profile", async (req, res): Promise<void> => {
     || (city !== undefined && !isSafeText(city, 100))
     || (state !== undefined && !isSafeText(state, 80))) {
     res.status(400).json({ error: "Bio, city, or state contains invalid text or exceeds its length limit." });
+    return;
+  }
+  if ([bio, city].some(value => typeof value === "string" && containsPrivateEnrollmentData(value))) {
+    res.status(400).json({ error: "Remove personal identity numbers, verification codes and credentials from your public profile." });
     return;
   }
   if (typeof state === "string" && state && !INDIAN_STATES.has(state)) {

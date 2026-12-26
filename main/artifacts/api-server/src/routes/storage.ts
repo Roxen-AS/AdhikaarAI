@@ -113,7 +113,7 @@ router.get("/storage/objects/*path", async (req: Request, res: Response) => {
       const [publicProfileImage] = await db
         .select({ id: lawyerProfiles.id })
         .from(lawyerProfiles)
-        .where(and(eq(lawyerProfiles.profilePicUrl, profileImagePath), eq(lawyerProfiles.verified, true)));
+        .where(and(eq(lawyerProfiles.profilePicUrl, profileImagePath), eq(lawyerProfiles.verified, true), eq(lawyerProfiles.verificationStatus, "verified")));
       if (!publicProfileImage) {
         res.status(403).json({ error: "Forbidden" });
         return;

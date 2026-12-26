@@ -109,15 +109,22 @@ export default function LawyerDashboard() {
       const r = await fetch("/api/lawyer/profile", {
         method: "PUT", credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...profile, profilePicUrl: draftPhotoPath, practiceAreas: profile.practiceAreas ?? [] }),
+        body: JSON.stringify({
+          bio: profile.bio, city: profile.city, state: profile.state, yearsPractice: profile.yearsPractice,
+          consultationFee: profile.consultationFee, profilePicUrl: draftPhotoPath, practiceAreas: profile.practiceAreas ?? [],
+        }),
       });
-      if (!r.ok) throw new Error("Profile could not be saved");
+      if (!r.ok) {
+        const error = await r.json().catch(() => null);
+        throw new Error(r.status === 400 && typeof error?.error === "string" ? error.error : "Profile could not be saved.");
+      }
       const saved = await r.json();
       setProfile((current: any) => ({ ...current, profilePicUrl: saved.profilePicUrl }));
       setDraftPhotoPath(undefined);
       toast({ title: "Profile saved" });
-    } catch {
-      toast({ title: "Error saving profile", variant: "destructive" });
+    } catch (error) {
+      toast({ title: "Error saving profile", description: error instanceof Error && !(error instanceof TypeError)
+        ? error.message : "Check your connection and try again.", variant: "destructive" });
     } finally {
       setSaving(false);
     }
@@ -367,7 +374,7 @@ export default function LawyerDashboard() {
                         </Button>
                       </div>
                     </div>
-                    <p className="text-xs text-muted-foreground">Enter your State Bar Council and enrollment ID below. These details are sent to Adhikaar.AI for manual review by authorized platform reviewers and are not shown on your public profile. Your profile appears in the verified directory only after approval. Do not enter Aadhaar details here.</p>
+                    <p className="text-xs text-muted-foreground">Enter your State Bar Council and enrollment ID below, then select Submit for review. Save profile does not submit these fields. Only you and authorized staff can see your enrollment details. Keep Aadhaar, PAN and OTPs out of this form.</p>
                     {profile.verificationNote && <p className="text-sm text-amber-400">Review note: {profile.verificationNote}</p>}
                   </div>
 
@@ -393,12 +400,12 @@ export default function LawyerDashboard() {
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div className="space-y-1.5">
-                      <Label className="text-xs text-muted-foreground uppercase tracking-wider">Bar Council ID</Label>
-                      <Input value={profile.barId ?? ""} onChange={e => setProfile((p: any) => ({ ...p, barId: e.target.value }))} placeholder="e.g. DL/1234/2010" className="bg-input border-border" />
+                      <Label className="text-xs text-muted-foreground uppercase tracking-wider" htmlFor="enrollment-id">Enrollment ID</Label>
+                      <Input id="enrollment-id" maxLength={100} autoComplete="off" disabled={submittingVerification || profile.verificationStatus === "pending" || profile.verificationStatus === "verified"} value={profile.barId ?? ""} onChange={e => setProfile((p: any) => ({ ...p, barId: e.target.value }))} placeholder="e.g. DL/1234/2010" className="bg-input border-border" />
                     </div>
                     <div className="space-y-1.5">
-                      <Label className="text-xs text-muted-foreground uppercase tracking-wider">Bar Council</Label>
-                      <Input value={profile.barCouncil ?? ""} onChange={e => setProfile((p: any) => ({ ...p, barCouncil: e.target.value }))} placeholder="e.g. Bar Council of Delhi" className="bg-input border-border" />
+                      <Label className="text-xs text-muted-foreground uppercase tracking-wider" htmlFor="enrollment-council">State Bar Council</Label>
+                      <Input id="enrollment-council" maxLength={120} autoComplete="off" disabled={submittingVerification || profile.verificationStatus === "pending" || profile.verificationStatus === "verified"} value={profile.barCouncil ?? ""} onChange={e => setProfile((p: any) => ({ ...p, barCouncil: e.target.value }))} placeholder="e.g. Bar Council of Delhi" className="bg-input border-border" />
                     </div>
                     <div className="space-y-1.5">
                       <Label className="text-xs text-muted-foreground uppercase tracking-wider">Years of Practice</Label>
@@ -423,7 +430,7 @@ export default function LawyerDashboard() {
 
                   <div className="space-y-1.5">
                     <Label className="text-xs text-muted-foreground uppercase tracking-wider">Bio</Label>
-                    <Textarea value={profile.bio ?? ""} onChange={e => setProfile((p: any) => ({ ...p, bio: e.target.value }))} placeholder="Tell clients about your expertise, specialisations, and approach..." rows={4} className="bg-input border-border resize-none" />
+                    <Textarea value={profile.bio ?? ""} onChange={e => setProfile((p: any) => ({ ...p, bio: e.target.value }))} placeholder="Describe your expertise. Leave out personal identity numbers, credentials and confidential case details." rows={4} className="bg-input border-border resize-none" />
                   </div>
 
                   <div className="space-y-2">

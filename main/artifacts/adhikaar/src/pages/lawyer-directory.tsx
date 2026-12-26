@@ -44,7 +44,6 @@ interface Lawyer {
   city: string;
   practiceAreas: string[];
   experience: number;
-  barCouncil: string;
   overview: string;
   fee: string;
 }
@@ -74,7 +73,7 @@ function LawyerCard({ lawyer, onConnect }: { lawyer: Lawyer; onConnect?: (lawyer
               <h3 className="font-bold text-foreground text-base">{lawyer.name}</h3>
               <Badge variant="outline" className="text-xs border-primary/30 text-primary/80 px-1.5 py-0">Enrollment reviewed</Badge>
             </div>
-            <p className="text-sm text-muted-foreground">{lawyer.designation} · {lawyer.barCouncil}</p>
+            <p className="text-sm text-muted-foreground">{lawyer.designation}</p>
             <div className="flex items-center gap-1 text-sm text-muted-foreground mt-0.5">
               <MapPin className="h-3 w-3" />
               {lawyer.city}, {lawyer.state}
@@ -175,7 +174,6 @@ export default function LawyerDirectory() {
           city: row.city ?? "",
           practiceAreas: row.practiceAreas ?? [],
           experience: row.yearsPractice ?? 0,
-          barCouncil: row.barCouncil ?? "",
           overview: row.bio ?? "",
           fee: row.consultationFee ? `₹${Number(row.consultationFee).toLocaleString("en-IN")} per consultation` : "Contact for fee",
         })));

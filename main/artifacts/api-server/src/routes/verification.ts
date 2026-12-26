@@ -1,6 +1,7 @@
 import { Router, type IRouter } from "express";
 import { and, desc, eq, ne, notInArray, sql } from "drizzle-orm";
 import { db, users, lawyerProfiles, lawyerVerificationReviews } from "@workspace/db";
+import { containsPrivateEnrollmentData } from "../lib/chat-privacy";
 import { enforceRateLimits } from "./rate-limit";
 
 const router: IRouter = Router();
@@ -9,6 +10,16 @@ router.use((_req, res, next) => {
   res.setHeader("Cache-Control", "no-store");
   next();
 });
+
+function unsafeEnrollment(barId: string, barCouncil: string): boolean {
+  return containsPrivateEnrollmentData(barId) || containsPrivateEnrollmentData(barCouncil)
+    || /[\p{Cf}\p{Cc}]/u.test(barId + barCouncil);
+}
+
+function reviewerEnrollment<T extends { barId: string | null; barCouncil: string | null }>(row: T) {
+  if (!unsafeEnrollment(row.barId ?? "", row.barCouncil ?? "")) return row;
+  return { ...row, barId: null, barCouncil: null, requiresCorrection: true };
+}
 
 function isSignedIn(req: any, res: any): boolean {
   if (!req.session.userId) {
@@ -63,9 +74,12 @@ router.post("/verification/lawyer/submit", async (req, res): Promise<void> => {
   if (req.session.userRole !== "lawyer") { res.status(403).json({ error: "Lawyer account required" }); return; }
   const barId = typeof req.body?.barId === "string" ? req.body.barId.trim() : "";
   const barCouncil = typeof req.body?.barCouncil === "string" ? req.body.barCouncil.trim() : "";
-  if (barId.length < 3 || barId.length > 100 || barCouncil.length < 3 || barCouncil.length > 120
-    || /[\u0000-\u001f\u007f]/.test(barId) || /[\u0000-\u001f\u007f]/.test(barCouncil)) {
+  if (barId.length < 3 || barId.length > 100 || barCouncil.length < 3 || barCouncil.length > 120) {
     res.status(400).json({ error: "Enter a valid Bar Council enrollment ID and State Bar Council." });
+    return;
+  }
+  if (unsafeEnrollment(barId, barCouncil)) {
+    res.status(400).json({ error: "Enter only your enrollment ID and State Bar Council. Remove personal identity numbers, credentials and hidden characters." });
     return;
   }
   try {
@@ -148,7 +162,7 @@ router.get("/verification/lawyers/pending", async (req, res): Promise<void> => {
     }).from(lawyerProfiles).innerJoin(users, eq(users.id, lawyerProfiles.userId))
       .where(eq(lawyerProfiles.verificationStatus, "pending"))
       .orderBy(desc(lawyerProfiles.verificationSubmittedAt));
-    res.json(pending);
+    res.json(pending.map(reviewerEnrollment));
   } catch (err) {
     req.log.error({ err }, "Pending lawyer verification lookup failed");
     res.status(500).json({ error: "Internal server error" });
@@ -173,7 +187,7 @@ router.get("/verification/lawyers/approved/:userId", async (req, res): Promise<v
     }).from(lawyerProfiles).innerJoin(users, eq(users.id, lawyerProfiles.userId))
       .where(and(eq(users.id, userId), eq(lawyerProfiles.verified, true)));
     if (!lawyer) { res.status(404).json({ error: "No approved lawyer found for that account ID." }); return; }
-    res.json(lawyer);
+    res.json(reviewerEnrollment(lawyer));
   } catch (err) {
     req.log.error({ err }, "Approved lawyer lookup failed");
     res.status(500).json({ error: "Internal server error" });
@@ -220,9 +234,13 @@ router.post("/verification/lawyer/:userId/review", async (req, res): Promise<voi
     res.status(400).json({ error: "Add a source URL or a concise Council reference and date (8 to 1,000 characters)." });
     return;
   }
-  const note = typeof req.body?.note === "string" ? req.body.note.trim().slice(0, 1000) : null;
+  const note = typeof req.body?.note === "string" ? req.body.note.trim() : null;
+  if (note && (note.length > 1000 || containsPrivateEnrollmentData(note) || containsPrivateEnrollmentData(evidenceReference))) {
+    res.status(400).json({ error: "Use at most 1,000 characters for notes and remove identity numbers and credentials from both review fields." });
+    return;
+  }
   if (!note || note.length < 5) {
-    res.status(400).json({ error: "Add a review note of at least 5 characters for the audit record." });
+    res.status(400).json({ error: "Add a reason of at least 5 characters. The lawyer will see this note." });
     return;
   }
   try {
@@ -244,6 +262,9 @@ router.post("/verification/lawyer/:userId/review", async (req, res): Promise<voi
 
       if (status === "verified") {
         if (!existing.barId?.trim() || !existing.barCouncil?.trim()) return { kind: "incomplete" as const };
+        if (unsafeEnrollment(existing.barId, existing.barCouncil)) {
+          return { kind: "unsafe" as const };
+        }
 
         // Serialize approvals for the same enrollment, including case and whitespace variants.
         const normalize = (value: typeof lawyerProfiles.barId | typeof lawyerProfiles.barCouncil | string) =>
@@ -286,6 +307,7 @@ router.post("/verification/lawyer/:userId/review", async (req, res): Promise<voi
       return { kind: "updated" as const, profile };
     });
     if (outcome.kind === "missing") { res.status(404).json({ error: "Lawyer profile not found" }); return; }
+    if (outcome.kind === "unsafe") { res.status(409).json({ error: "Request corrected enrollment details without identity numbers, credentials or hidden characters." }); return; }
     if (outcome.kind === "incomplete") { res.status(409).json({ error: "The enrollment ID or State Bar Council is missing. Request corrected details before approval." }); return; }
     if (outcome.kind === "duplicate") { res.status(409).json({ error: "This enrollment is already approved on another account. Resolve the duplicate before approving this profile." }); return; }
     if (outcome.kind === "conflict") { res.status(409).json({ error: "This enrollment changed. Refresh and check the current details before recording a decision." }); return; }
