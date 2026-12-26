@@ -188,6 +188,20 @@ try {
   };
   assert.equal(await cancelSandboxCheckout(userId, result.subscriptionId, checkoutEnv, cancelFetch), "forbidden");
   assert.equal(await cancelSandboxCheckout(checkoutUserId, result.subscriptionId, { ...checkoutEnv, RAZORPAY_KEY_ID: "rzp_live_fixture" }, cancelFetch), "unavailable");
+  for (const mismatch of [{ id: "sub_other" }, { plan_id: "plan_other" }, { entity: "payment" }]) {
+    const mismatchedProvider = async (target, options) => {
+      assert.equal(new URL(target).pathname, "/v1/subscriptions/" + result.subscriptionId);
+      assert.notEqual(options.method, "POST");
+      return Response.json({
+        id: result.subscriptionId, entity: "subscription", plan_id: "plan_checkout0",
+        status: "cancelled", ...mismatch,
+      });
+    };
+    assert.equal(await cancelSandboxCheckout(checkoutUserId, result.subscriptionId, checkoutEnv, mismatchedProvider), "review_required");
+    assert.equal((await sandboxCheckoutStatus(checkoutUserId)).subscriptionId, result.subscriptionId);
+    const { rows: [pending] } = await pool.query("select cancelled_at from razorpay_subscriptions where subscription_id=$1", [result.subscriptionId]);
+    assert.equal(pending.cancelled_at, null);
+  }
   await assert.rejects(cancelSandboxCheckout(checkoutUserId, result.subscriptionId, checkoutEnv, cancelFetch), /response lost/);
   assert.ok(await sandboxCheckoutStatus(checkoutUserId));
   assert.equal(await cancelSandboxCheckout(checkoutUserId, result.subscriptionId, checkoutEnv, cancelFetch), "cancelled");
