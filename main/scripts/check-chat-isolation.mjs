@@ -13,6 +13,7 @@ const cases = [1, 2].map(id => ({
   createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
 }));
 let releaseHistory;
+let releaseDeletion;
 let writes = 0;
 function fixture(req, res) {
   const path = req.url.split("?")[0];
@@ -20,6 +21,15 @@ function fixture(req, res) {
     res.writeHead(body ? 200 : 404, { "Content-Type": "application/json" });
     res.end(JSON.stringify(body));
   };
+  if (req.method === "DELETE" && path === "/openai/conversations/1" && !releaseDeletion) {
+    const deletedCase = cases.find(item => item.id === 1);
+    assert.ok(deletedCase);
+    releaseDeletion = () => {
+      cases.splice(cases.indexOf(deletedCase), 1);
+      res.writeHead(204).end();
+    };
+    return;
+  }
   if (req.method !== "GET") {
     writes++;
     return reply(null);
@@ -129,8 +139,21 @@ try {
   await click("button-new-chat");
   await until(() => run("!" + history(1)), "new consultation");
   await blank();
+  // Complete deletion only after the user has switched cases and typed again.
+  await click("link-conversation-1");
+  await until(() => run(history(1)), "case to delete");
+  await run(find("link-conversation-1") + ".querySelector('button').click()");
+  await until(() => releaseDeletion, "pending deletion");
+  await click("link-conversation-2");
+  await until(() => run(history(2)), "second case during deletion");
+  await draft();
+  releaseDeletion();
+  await until(() => run("!" + find("link-conversation-1")), "deleted case removed from sidebar");
+  assert.equal(await run(input + ".value"), "Synthetic draft");
+  assert.ok(await run(history(2)));
+  assert.equal(await run(history(1)), false);
   assert.equal(writes, 0);
-  console.log("Chat draft isolation passed across delayed history, case selection and new consultations.");
+  console.log("Chat draft isolation passed across delayed history, case selection, new consultations and delayed deletion.");
 } finally {
   socket?.close();
   const closed = chrome.pid && chrome.exitCode === null && !chrome.signalCode ? once(chrome, "close") : null;
