@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useLocation } from "wouter";
+import { Link, useLocation } from "wouter";
 import { ArrowLeft, LogOut, ShieldCheck, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -36,6 +36,8 @@ export default function AccountPage() {
     } catch {
       setError("Could not reach the service. Your account was not confirmed as deleted; please try again.");
     } finally {
+      setPassword("");
+      setConfirmation("");
       setDeleting(false);
     }
   };
@@ -91,7 +93,7 @@ export default function AccountPage() {
                 <Label htmlFor="delete-confirmation">Type DELETE to confirm</Label>
                 <Input id="delete-confirmation" autoComplete="off" value={confirmation} onChange={(event) => setConfirmation(event.target.value)} required />
               </div>
-              <p className="text-xs text-muted-foreground">Deletion is unavailable while an account has an active paid plan, wallet balance, or payment records. Contact support to resolve those records first.</p>
+              <p className="text-xs text-muted-foreground">Cancel any active paid plan first. If you have a wallet balance, payment records or a past checkout attempt, <Link href="/support" className="text-primary underline">contact support for a deletion review</Link>. Never share your password or verification codes.</p>
               {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
               <Button type="submit" variant="destructive" disabled={deleting || !password || confirmation !== "DELETE"}>
                 {deleting ? "Deleting account…" : "Permanently delete account"}
