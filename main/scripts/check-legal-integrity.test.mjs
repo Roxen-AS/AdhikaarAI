@@ -1,3 +1,4 @@
+import { parsePilotInvitations } from "../artifacts/api-server/src/lib/pilot-invitations.ts";
 import { isPublicContactPhone, contactEmailLink, isProductionContactAddress } from "../lib/api-zod/src/contact-email.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -108,5 +109,16 @@ test("public phone configuration rejects placeholders and link payloads", () => 
   }
   for (const phone of ["+91 98765 43210", "011-23456789", "1800 123 4567"]) {
     assert.equal(isPublicContactPhone(phone), true, phone);
+  }
+});
+
+test("pilot signup rejects conflicting email or code assignments and malformed lists", () => {
+  const parse = raw => parsePilotInvitations(raw, value => value.trim().toLowerCase() || null);
+  const a = "a".repeat(64);
+  const b = "b".repeat(64);
+  const first = "one@example.invalid=" + a;
+  assert.deepEqual([...parse(first + ", two@example.invalid=" + b)], [["one@example.invalid", a], ["two@example.invalid", b]]);
+  for (const suffix of ["ONE@example.invalid=" + b, "two@example.invalid=" + a, "missing", "bad=short", "=" + b, ""]) {
+    assert.equal(parse(first + "," + suffix).size, 0);
   }
 });

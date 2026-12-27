@@ -1,3 +1,4 @@
+import { parsePilotInvitations } from "../lib/pilot-invitations";
 import { Router, type IRouter, type Request } from "express";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import bcrypt from "bcryptjs";
@@ -142,16 +143,8 @@ async function issueAuthActionEmail(userId: number, email: string, purpose: Auth
 const genericVerificationMessage = "If an unverified account exists for that email, check your inbox and spam folder for a verification link. If it doesn't arrive, try again later.";
 const genericPasswordResetMessage = "If an account exists for that email, check your inbox and spam folder for password reset instructions. If they don't arrive, try again later.";
 
-function pilotInvitations(): Map<string, string> {
-  const invitations = new Map<string, string>();
-  for (const entry of (process.env.PILOT_SIGNUP_INVITES ?? "").split(",")) {
-    const separator = entry.lastIndexOf("=");
-    if (separator < 0) continue;
-    const email = normalizeEmail(entry.slice(0, separator));
-    const hash = entry.slice(separator + 1).trim();
-    if (email && /^[0-9a-f]{64}$/.test(hash)) invitations.set(email, hash);
-  }
-  return invitations;
+function pilotInvitations() {
+  return parsePilotInvitations(process.env.PILOT_SIGNUP_INVITES ?? "", normalizeEmail);
 }
 
 const signupAccountConflict = {
