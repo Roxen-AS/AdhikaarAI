@@ -1,3 +1,4 @@
+import { nativeApiOrigin } from "../artifacts/adhikaar/src/lib/native-api-origin.ts";
 import { explicitStatuteSections } from "../artifacts/api-server/src/lib/statute-sections.ts";
 import { parsePilotInvitations } from "../artifacts/api-server/src/lib/pilot-invitations.ts";
 import { isPublicContactPhone, contactEmailLink, isProductionContactAddress } from "../lib/api-zod/src/contact-email.ts";
@@ -133,4 +134,13 @@ test("statute citations retain all numbered sections regardless of order", () =>
   assert.equal(explicitStatuteSections("BSA 2022 section 7"), null);
   assert.equal(explicitStatuteSections("Sections 7–9 of BSA"), null);
   assert.deepEqual(explicitStatuteSections("How do I return a faulty product?"), []);
+});
+
+test("native clients and packaging accept the same HTTPS service origins", () => {
+  assert.equal(nativeApiOrigin("https://API.adhikaar.in:443/"), "https://api.adhikaar.in");
+  for (const value of [undefined, "", "http://api.adhikaar.in", "https://127.0.0.1", "https://[::1]",
+    "https://dev.localhost", "https://pilot.invalid", "https://user@app.in", "https://app.in/a/..",
+    "https://app.in?", "https://app.in#", "https://app.in/path", "https://-bad.in"]) {
+    assert.equal(nativeApiOrigin(value), null, value);
+  }
 });

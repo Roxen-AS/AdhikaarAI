@@ -1,3 +1,4 @@
+import { nativeApiOrigin } from "../artifacts/adhikaar/src/lib/native-api-origin.ts";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,22 +12,12 @@ if (!apiBaseUrl) {
   throw new Error("Set VITE_API_BASE_URL to the deployed HTTPS API origin before syncing the mobile app.");
 }
 
-let apiUrl;
-try {
-  apiUrl = new URL(apiBaseUrl);
-} catch {
-  throw new Error("VITE_API_BASE_URL must be a valid HTTPS API origin.");
-}
-
-const apiHostname = apiUrl.hostname.toLowerCase();
-const hostnameLabel = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
-const labels = apiHostname.split(".");
-if (apiUrl.protocol !== "https:" || apiUrl.username || apiUrl.password || apiUrl.search || apiUrl.hash
-  || apiUrl.pathname !== "/" || apiHostname.length > 253 || labels.length < 2
-  || !labels.every((label) => hostnameLabel.test(label)) || /^\d+$/.test(labels.at(-1))
-  || [".localhost", ".local", ".test", ".invalid", ".example"].some((suffix) => apiHostname.endsWith(suffix))) {
+const origin = nativeApiOrigin(apiBaseUrl);
+if (!origin) {
   throw new Error("VITE_API_BASE_URL must be an HTTPS origin with a public hostname and no path, credentials, query, or fragment.");
 }
+const apiUrl = new URL(origin);
+const apiHostname = apiUrl.hostname;
 
 if (validateOnly) {
   console.log(`Validated mobile API origin ${apiUrl.origin}.`);

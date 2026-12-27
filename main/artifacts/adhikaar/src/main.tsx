@@ -1,3 +1,4 @@
+import { nativeApiOrigin } from "./lib/native-api-origin";
 import { createRoot } from "react-dom/client";
 import { Capacitor } from "@capacitor/core";
 import App from "./App";
@@ -9,19 +10,6 @@ const root = createRoot(document.getElementById("root")!);
 // https://localhost (Android), while the API lives on the deployed domain.
 // Keep browser behavior same-origin and rewrite only app API requests on
 // native builds.
-function nativeApiOrigin(value: string | undefined): string | null {
-  if (!value) return null;
-  try {
-    const url = new URL(value);
-    if (url.protocol === "https:" && url.pathname === "/" && !url.username && !url.password && !url.search && !url.hash) {
-      return url.origin;
-    }
-  } catch {
-    return null;
-  }
-  return null;
-}
-
 function configureNativeFetch(apiOrigin: string) {
   const platformFetch = globalThis.fetch.bind(globalThis);
   globalThis.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
