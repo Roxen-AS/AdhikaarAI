@@ -68,13 +68,26 @@ const chrome = spawn(process.env.CHROME_BIN || "google-chrome", [
   "--headless=new", "--disable-gpu", "--disable-background-networking", "--no-first-run",
   "--no-default-browser-check", "--user-data-dir=" + profile, "--remote-debugging-port=0",
   "--window-size=1440,950", "about:blank",
-], { stdio: "ignore" });
+], { stdio: ["ignore", "ignore", "pipe"] });
+let startupError;
+let diagnostics = "";
+chrome.on("error", error => { startupError = error; });
+chrome.stderr.on("data", chunk => {
+  diagnostics = (diagnostics + chunk.toString()).slice(-1500);
+});
 let socket;
 try {
   const port = await until(() => {
+    if (startupError) throw startupError;
+    if (chrome.exitCode !== null || chrome.signalCode) {
+      throw Error("Chrome exited before startup: " + (chrome.signalCode ?? chrome.exitCode) + " " + diagnostics);
+    }
     try { return readFileSync(join(profile, "DevToolsActivePort"), "utf8").split("\n")[0]; }
     catch { return false; }
-  }, "Chrome startup");
+  }, "Chrome startup").catch(error => {
+    if (diagnostics) console.error(diagnostics);
+    throw error;
+  });
   const tab = (await (await fetch("http://127.0.0.1:" + port + "/json/list")).json()).find(t => t.type === "page");
   socket = new WebSocket(tab.webSocketDebuggerUrl);
   await once(socket, "open");
