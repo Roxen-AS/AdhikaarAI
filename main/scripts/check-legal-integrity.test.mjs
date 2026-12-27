@@ -1,3 +1,4 @@
+import { explicitStatuteSections } from "../artifacts/api-server/src/lib/statute-sections.ts";
 import { parsePilotInvitations } from "../artifacts/api-server/src/lib/pilot-invitations.ts";
 import { isPublicContactPhone, contactEmailLink, isProductionContactAddress } from "../lib/api-zod/src/contact-email.ts";
 import assert from "node:assert/strict";
@@ -121,4 +122,15 @@ test("pilot signup rejects conflicting email or code assignments and malformed l
   for (const suffix of ["ONE@example.invalid=" + b, "two@example.invalid=" + a, "missing", "bad=short", "=" + b, ""]) {
     assert.equal(parse(first + "," + suffix).size, 0);
   }
+});
+
+test("statute citations retain all numbered sections regardless of order", () => {
+  const bsa = "Bharatiya Sakshya Adhiniyam";
+  for (const query of ["Sections 7 and 8 of BSA", "BSA, 2023: Secs. 7, 8", "BSA sections 7(1) & 8"]) {
+    assert.deepEqual(explicitStatuteSections(query), ["7", "8"].map(section => ({ title: bsa, section })));
+  }
+  assert.equal(explicitStatuteSections("BNS Section 7")?.[0].title, "Bharatiya Nyaya Sanhita");
+  assert.equal(explicitStatuteSections("BSA 2022 section 7"), null);
+  assert.equal(explicitStatuteSections("Sections 7–9 of BSA"), null);
+  assert.deepEqual(explicitStatuteSections("How do I return a faulty product?"), []);
 });

@@ -1,3 +1,4 @@
+import { explicitStatuteSections } from "../../lib/statute-sections";
 import { pool, type LegalSourceReference } from "@workspace/db";
 import { legalSourceReviewDigest, type LegalSourceReviewChunk, type LegalSourceReviewMaterial } from "../../lib/legal-source-integrity";
 import { legalSourceReviewCutoff } from "../../lib/legal-source-freshness";
@@ -115,30 +116,6 @@ function legalSearchQuery(question: string): string {
     /^(?:please\s+)?(?:(?:can|could|would) you\s+)?(?:explain|tell me about|help me understand)\s+/iu,
     "",
   ).trim();
-}
-
-function explicitStatuteSections(question: string): { title: string; section: string }[] | null {
-  const titles: Record<string, string> = {
-    BNSS: "Bharatiya Nagarik Suraksha Sanhita",
-    "BHARATIYA NAGARIK SURAKSHA SANHITA": "Bharatiya Nagarik Suraksha Sanhita",
-    BNS: "Bharatiya Nyaya Sanhita",
-    "BHARATIYA NYAYA SANHITA": "Bharatiya Nyaya Sanhita",
-    BSA: "Bharatiya Sakshya Adhiniyam",
-    "BHARATIYA SAKSHYA ADHINIYAM": "Bharatiya Sakshya Adhiniyam",
-    "CONSUMER PROTECTION ACT": "Consumer Protection Act, 2019",
-    "CPA 2019": "Consumer Protection Act, 2019",
-  };
-  const matches = question.matchAll(/\bsections?\s+(\d{1,3}[a-z]?)(?:\s*\(\w+\))*\s+(?:of\s+(?:the\s+)?)?(BNSS|BNS|BSA|Bharatiya\s+Nagarik\s+Suraksha\s+Sanhita|Bharatiya\s+Nyaya\s+Sanhita|Bharatiya\s+Sakshya\s+Adhiniyam|Consumer\s+Protection\s+Act|CPA\s+2019)\b(?:\s*,?\s*(\d{4})\b)?/gi);
-  const requests = [...matches];
-  if (requests.length > 5) return null;
-  const sections = [];
-  for (const [, section, act, year] of requests) {
-    const title = titles[act.toUpperCase().replace(/\s+/g, " ")];
-    const expectedYear = title.includes("Consumer Protection Act") ? "2019" : "2023";
-    if (year && year !== expectedYear) return null;
-    sections.push({ title, section: section.toUpperCase() });
-  }
-  return sections;
 }
 
 /** Return only reviewed, active material whose metadata and full chunk text still match its approval digest. */

@@ -371,6 +371,8 @@ try {
     const probeChat = await json("/openai/conversations", 201, probe.cookie, { title: "Source check", mode: "citizen", language: "en" });
     const probePath = "/openai/conversations/" + probeChat.id + "/messages";
     const beforeMissingSection = [modelCalls, fallbackCalls];
+    await json(probePath, 422, probe.cookie, prompt("BSA Section 8"));
+    await json(probePath, 422, probe.cookie, prompt("Sections 7 and 8 of BSA"));
     await json(probePath, 422, probe.cookie, prompt(query.replace("section 7", "section 8").replace("Section 7", "Section 8")));
     await json(probePath, 422, probe.cookie, prompt(query + " and section 8 of BSA"));
     assert.deepEqual([modelCalls, fallbackCalls], beforeMissingSection, "A cross-reference cannot substitute for the requested section");
