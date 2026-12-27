@@ -334,6 +334,11 @@ jobs:
             echo "::error::The staging app did not render the sign-in and recovery controls."
             exit 1
           fi
+      - name: Recheck staging revision before Android upload
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          STAGING_API_ORIGIN: ${{ inputs.android_api_origin }}
+        run: node ../../scripts/check-pilot-deployment.mjs "$STAGING_API_ORIGIN" "$GITHUB_SHA"
       - name: Save Android staging APK
         if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v6
@@ -434,6 +439,11 @@ jobs:
           app="$RUNNER_TEMP/adhikaar-ios/Build/Products/Debug-iphonesimulator/App.app"
           ditto -c -k --sequesterRsrc --keepParent "$app" "$RUNNER_TEMP/adhikaar-ios-staging-simulator.zip"
           unzip -tq "$RUNNER_TEMP/adhikaar-ios-staging-simulator.zip"
+      - name: Recheck staging revision before iOS upload
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          STAGING_API_ORIGIN: ${{ inputs.android_api_origin }}
+        run: node ../../scripts/check-pilot-deployment.mjs "$STAGING_API_ORIGIN" "$GITHUB_SHA"
       - name: Save iOS staging simulator app
         if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v6
