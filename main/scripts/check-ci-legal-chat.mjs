@@ -107,6 +107,26 @@ try {
     if (!ready) await delay(250);
   }
   assert.ok(ready, "Synthetic API did not become ready");
+  // Race two independent database sessions against the same one-use pilot code.
+  const inviteHash = createHmac("sha256", randomUUID()).update("fixture").digest("hex");
+  const claim = "insert into pilot_invite_redemptions(code_hash) values ($1) on conflict do nothing returning code_hash";
+  const peer = new Client({ connectionString: databaseUrl.href, connectionTimeoutMillis: 5000 });
+  await peer.connect();
+  try {
+    await db.query("begin");
+    try {
+      assert.equal((await db.query(claim, [inviteHash])).rowCount, 1);
+    } finally {
+      await db.query("rollback");
+    }
+    const results = await Promise.all([db.query(claim, [inviteHash]), peer.query(claim, [inviteHash])]);
+    assert.equal(results[0].rowCount + results[1].rowCount, 1);
+    assert.equal((await db.query(claim, [inviteHash])).rowCount, 0);
+    console.log("Pilot code reusable after rollback, claimed once under contention and rejected on replay.");
+  } finally {
+    await peer.end();
+    await db.query("delete from pilot_invite_redemptions where code_hash=$1", [inviteHash]);
+  }
   // The provider sends signed server-to-server requests without browser Origin headers.
   const webhookPath = base + "/billing/razorpay/webhook";
   const eventId = "evt_" + randomUUID().replaceAll("-", "");
