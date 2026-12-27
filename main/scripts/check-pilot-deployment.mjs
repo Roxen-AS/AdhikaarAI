@@ -78,6 +78,10 @@ assert.equal(home.status, 200, "Homepage status");
 assert.match(home.headers.get("content-type") ?? "", /^text\/html\b/i);
 assert.match(home.headers.get("cache-control") ?? "", /\bno-store\b/i, "Homepage must not be stored");
 const html = await home.text();
+if (expectedCommit) {
+  const webCommit = /<meta name="adhikaar-commit" content="([a-f0-9]{40})"/.exec(html)?.[1];
+  assert.equal(webCommit, expectedCommit, "Web bundle revision differs from the requested deployment");
+}
 assert.match(html, /<title>[^<]*Adhikaar\.AI/i, "Homepage title");
 for (const path of ["/index.html", "/auth", "/verify-email", "/reset-password", "/delete-account"]) {
   const page = await request(path);

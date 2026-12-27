@@ -16,6 +16,16 @@ const basePath = process.env.BASE_PATH ?? "/";
 export default defineConfig({
   base: basePath,
   plugins: [
+    {
+      name: "web-release-revision",
+      apply: "build",
+      transformIndexHtml() {
+        const revision = process.env.RENDER_GIT_COMMIT?.toLowerCase();
+        if (!revision) return [];
+        if (!/^[a-f0-9]{40}$/.test(revision)) throw new Error("Invalid web release commit");
+        return [{ tag: "meta", attrs: { name: "adhikaar-commit", content: revision }, injectTo: "head" }];
+      },
+    },
     react(),
     tailwindcss(),
     runtimeErrorOverlay(),
