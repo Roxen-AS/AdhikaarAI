@@ -95,18 +95,25 @@ export default function PlansPage() {
   });
 
   const expiresAt = Date.parse(sandboxCheckout?.expiresAt ?? "");
+  const verifiedUntil = Date.parse(sandboxCheckout?.verifiedPeriodEnd ?? "");
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
-    if (!Number.isFinite(expiresAt)) return;
-    const refreshTime = () => setNow(Date.now());
+    let timer: number | undefined;
+    const refreshTime = () => {
+      window.clearTimeout(timer);
+      const current = Date.now();
+      setNow(current);
+      const next = Math.min(...[expiresAt, verifiedUntil].filter(time => time > current));
+      // A monthly billing period can exceed the browser's signed 32-bit timer limit.
+      if (Number.isFinite(next)) timer = window.setTimeout(refreshTime, Math.min(next - current, 2_147_483_647));
+    };
     refreshTime();
-    const timer = window.setTimeout(refreshTime, Math.max(0, expiresAt - Date.now()));
     window.addEventListener("focus", refreshTime);
     return () => {
       window.clearTimeout(timer);
       window.removeEventListener("focus", refreshTime);
     };
-  }, [expiresAt]);
+  }, [expiresAt, verifiedUntil]);
   // After leaving the tab, require a new provider check before displaying a link.
   useEffect(() => {
     if (!checkout) return;
@@ -126,7 +133,6 @@ export default function PlansPage() {
     && checkout.expiresAt === expiresAt && !cancelSandbox.isPending && !cancelSandbox.isError
     && sandboxPlans.some(plan => plan.tier === sandboxCheckout.tier && plan.amountPaise === sandboxCheckout.amountPaise)
     ? checkout.url : null;
-  const verifiedUntil = Date.parse(sandboxCheckout?.verifiedPeriodEnd ?? "");
   const checkoutMessage = () => {
     if (verifiedUntil > now) return "Verified test payment through " + new Date(verifiedUntil).toLocaleDateString("en-IN") + ".";
     if (!sandboxCheckout?.subscriptionId) return "Checkout requires staff review.";
