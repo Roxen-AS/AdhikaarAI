@@ -303,7 +303,7 @@ export default function ChatPage() {
     });
 
   useEffect(() => {
-    if (conversationData?.messages) {
+    if (conversationData?.messages && conversationData.id === currentConversationId && !activeRequest.current) {
       setMessages(
         conversationData.messages.map((m) => ({
           id: m.id,
@@ -313,7 +313,7 @@ export default function ChatPage() {
         }))
       );
     }
-  }, [conversationData]);
+  }, [conversationData, currentConversationId]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
