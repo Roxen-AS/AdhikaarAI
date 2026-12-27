@@ -1,4 +1,4 @@
-import { contactEmailLink, isProductionContactAddress } from "../lib/api-zod/src/contact-email.ts";
+import { isPublicContactPhone, contactEmailLink, isProductionContactAddress } from "../lib/api-zod/src/contact-email.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { reviewedModelBaseUrl } from "../artifacts/api-server/src/lib/ai-provider-url.ts";
@@ -101,4 +101,12 @@ test("published contact links and production mailbox checks agree", () => {
   }
   assert.equal(isProductionContactAddress("help+pilot@support.company.in"), true);
   assert.equal(contactEmailLink("help+pilot@support.company.in"), "mailto:help%2Bpilot@support.company.in");
+});
+test("public phone configuration rejects placeholders and link payloads", () => {
+  for (const phone of ["TBD", "0000000000", "1234", "+91-12-34567890?body=x", "1234567890123456", "12+3456789"]) {
+    assert.equal(isPublicContactPhone(phone), false, phone);
+  }
+  for (const phone of ["+91 98765 43210", "011-23456789", "1800 123 4567"]) {
+    assert.equal(isPublicContactPhone(phone), true, phone);
+  }
 });

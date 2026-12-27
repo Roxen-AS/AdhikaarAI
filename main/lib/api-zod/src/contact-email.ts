@@ -13,3 +13,10 @@ export function contactEmailLink(address: string): string | undefined {
   const [local, domain] = address.split("@");
   return `mailto:${encodeURIComponent(local)}@${domain}`;
 }
+
+// Check formatting only. Operators must verify delivery before opening signup.
+export function isPublicContactPhone(value: string): boolean {
+  if (value.length > 32 || !/^\+?[0-9]+(?:[ -][0-9]+)*$/.test(value)) return false;
+  const digits = value.replace(/\D/g, "");
+  return digits.length >= 8 && digits.length <= 15 && !/^(\d)\1+$/.test(digits);
+}

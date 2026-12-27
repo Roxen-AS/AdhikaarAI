@@ -3,7 +3,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import bcrypt from "bcryptjs";
 import { and, eq, gt, isNull, lt, ne, sql } from "drizzle-orm";
 import { db, users, wallets, lawyerProfiles, walletTransactions, conversations, sessions, authActionTokens, pilotInviteRedemptions, userLegalAcceptances, razorpayCheckoutAttempts, razorpaySubscriptions } from "@workspace/db";
-import { LEGAL_DOCUMENTS_PUBLISHED, LEGAL_DOCUMENT_VERSIONS } from "@workspace/api-zod";
+import { isPublicContactPhone, LEGAL_DOCUMENTS_PUBLISHED, LEGAL_DOCUMENT_VERSIONS } from "@workspace/api-zod";
 import { authActionUrl, isAuthEmailConfigured, isProductionContactAddress, sendAuthEmail, supportInboxAddress } from "../lib/auth-email";
 import { ObjectStorageService } from "../lib/objectStorage";
 import { enforceRateLimits } from "./rate-limit";
@@ -173,6 +173,7 @@ function getSignupPauseReason(): string | null {
   if (publicContactFields.some((field) => {
     const value = process.env[field]?.trim();
     if (!value || /^\[.*\]$/.test(value)) return true;
+    if (field.endsWith("_PHONE")) return !isPublicContactPhone(value);
     if (!field.endsWith("_EMAIL")) return false;
     return !normalizeEmail(value) || !isProductionContactAddress(value);
   })) {
