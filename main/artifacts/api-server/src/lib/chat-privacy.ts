@@ -12,6 +12,8 @@ const zeroes = [0x0966, 0x09e6, 0x0a66, 0x0ae6, 0x0b66, 0x0be6, 0x0c66, 0x0ce6, 
 function normalizeSensitiveText(content: string): string {
   return content.normalize("NFKC")
     .replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/gu, "")
+    .replace(/[\u2010-\u2015\u2212]/gu, "-")
+    .replace(/["\x27“”‘’](?=\s*[:=])/gu, "")
     .replace(/\p{Nd}/gu, digit => {
       const code = digit.codePointAt(0)!;
       const zero = zeroes.find(base => code >= base && code < base + 10);
