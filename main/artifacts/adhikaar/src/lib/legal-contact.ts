@@ -16,6 +16,8 @@ export const legalContact = {
   lastUpdated: "9 December 2026",
 } as const;
 
+export const privacyRequestEmail = contactEmailLink(legalContact.privacyEmail) ? legalContact.privacyEmail : legalContact.supportEmail;
+
 export const hasSupportContact = Boolean(
   contactEmailLink(legalContact.supportEmail) || contactEmailLink(legalContact.grievanceEmail),
 );

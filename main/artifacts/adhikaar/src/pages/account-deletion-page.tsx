@@ -1,12 +1,11 @@
 import { Link } from "wouter";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/contexts/AuthContext";
-import { contactEmailLink, legalContact } from "@/lib/legal-contact";
+import { contactEmailLink, privacyRequestEmail } from "@/lib/legal-contact";
 
 export default function AccountDeletionPage() {
   const { user } = useAuth();
-  const deletionEmail = contactEmailLink(legalContact.privacyEmail) ? legalContact.privacyEmail : legalContact.supportEmail;
-  const deletionLink = contactEmailLink(deletionEmail);
+  const deletionLink = contactEmailLink(privacyRequestEmail);
 
   return (
     <main className="min-h-screen bg-background px-5 py-10 text-foreground">
@@ -33,7 +32,7 @@ export default function AccountDeletionPage() {
         {deletionLink && (
           <p className="text-sm leading-6 text-muted-foreground">
             To request account deletion by email, contact{" "}
-            <a className="text-primary underline" href={deletionLink + "?subject=Account%20deletion%20request"}>{deletionEmail}</a>{" "}
+            <a className="text-primary underline" href={deletionLink + "?subject=Account%20deletion%20request"}>{privacyRequestEmail}</a>{" "}
             from your account address. Leave out passwords, verification codes, identity documents and case details.
           </p>
         )}
