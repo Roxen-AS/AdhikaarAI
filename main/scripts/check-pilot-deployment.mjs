@@ -14,7 +14,11 @@ if (expectedCommit !== undefined && !/^[a-f0-9]{40}$/.test(expectedCommit)) {
   throw new Error("Provide the full 40-character Git commit SHA as the optional second argument.");
 }
 
-const checkEmailConfiguration = process.env.PILOT_SMOKE_CHECK_EMAIL_CONFIGURATION === "true";
+const requireInvites = process.env.PILOT_SMOKE_REQUIRE_INVITES;
+if (requireInvites !== undefined && !["true", "false"].includes(requireInvites)) {
+  throw new Error("PILOT_SMOKE_REQUIRE_INVITES must be true or false.");
+}
+const checkEmailConfiguration = requireInvites === "true" || process.env.PILOT_SMOKE_CHECK_EMAIL_CONFIGURATION === "true";
 if (checkEmailConfiguration && localCi) {
   throw new Error("The email configuration probe requires an HTTPS staging origin.");
 }
@@ -113,6 +117,10 @@ async function verifyPilot() {
   assert.ok(available === false || (available === true && inviteOnly === true), "Public registration must be closed");
   assert.equal((await request("/api/lawyers")).status, 503, "Lawyer discovery should be gated");
   console.log("Database is ready, public signup is closed, and lawyer discovery is gated.");
+
+  if (requireInvites === "true" && (available !== true || inviteOnly !== true)) {
+    throw new Error("Pilot onboarding is closed. Check the approved legal documents, public contacts, account email and unique pilot invitations. Keep public registration disabled.");
+  }
 
   if (inviteOnly === true) {
     const uninvited = await request("/api/auth/signup", {
