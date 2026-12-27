@@ -5,7 +5,12 @@ import { LEGAL_DOCUMENT_VERSIONS } from "../lib/api-zod/src/legal-acceptance.ts"
 
 const origin = new URL(process.argv[2] ?? "");
 const localCi = origin.protocol === "http:" && origin.hostname === "127.0.0.1";
-if ((!localCi && !nativeApiOrigin(process.argv[2])) || origin.username || origin.password
+// The mobile CI fixture uses a temporary CA and a loopback TLS proxy for secure cookies.
+const mobileFixture = process.env.PILOT_SMOKE_LOCAL_TLS === "true"
+  && origin.hostname === "127.0.0.1" && origin.protocol === "https:" && origin.port
+  && process.argv[2] === origin.origin && process.env.NODE_EXTRA_CA_CERTS
+  && ["android", "ios"].includes(process.env.PILOT_SMOKE_CLIENT);
+if ((!localCi && !mobileFixture && !nativeApiOrigin(process.argv[2])) || origin.username || origin.password
   || origin.pathname !== "/" || origin.search || origin.hash) {
   throw new Error("Provide the HTTPS origin of the pilot deployment or a loopback HTTP origin for CI.");
 }

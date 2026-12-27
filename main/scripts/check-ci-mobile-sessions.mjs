@@ -58,7 +58,7 @@ try {
     const child = spawn(process.execPath, ["scripts/check-pilot-deployment.mjs", origin, process.env.RENDER_GIT_COMMIT], {
       stdio: "inherit",
       env: {
-        ...process.env, NODE_EXTRA_CA_CERTS: process.argv[3], PILOT_SMOKE_EMAIL: email,
+        ...process.env, PILOT_SMOKE_LOCAL_TLS: "true", NODE_EXTRA_CA_CERTS: process.argv[3], PILOT_SMOKE_EMAIL: email,
         PILOT_SMOKE_PASSWORD: password, PILOT_SMOKE_ROLE: role, PILOT_SMOKE_CLIENT: mobile,
         PILOT_SMOKE_EXPECT_AI_PAUSED: "true", PILOT_SMOKE_EXISTING_CONVERSATION: String(conversation.id),
       },
