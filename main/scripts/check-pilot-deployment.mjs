@@ -113,8 +113,17 @@ if (!process.exitCode) {
 async function verifyPilot() {
   const signup = await request("/api/auth/signup-status");
   assert.equal(signup.status, 200, "Signup status endpoint");
-  const { available, inviteOnly, accountEmailAvailable } = await signup.json();
-  assert.ok(available === false || (available === true && inviteOnly === true), "Public registration must be closed");
+  const { available, inviteOnly, accountEmailAvailable, message } = await signup.json();
+  assert.equal(signup.headers.get("cache-control")?.split(",").some(value => value.trim() === "no-store"), true, "Signup status must not be cached");
+  assert.equal(typeof accountEmailAvailable, "boolean", "Missing account email availability");
+  if (available === false) {
+    assert.equal(inviteOnly, false, "Paused signup cannot accept invitations");
+    assert.ok(typeof message === "string" && message.trim(), "Missing signup pause reason");
+  } else {
+    assert.equal(available, true, "Missing signup availability");
+    assert.equal(inviteOnly, true, "Public registration must be closed");
+    assert.equal(message, null, "Available signup cannot report a pause reason");
+  }
   assert.equal((await request("/api/lawyers")).status, 503, "Lawyer discovery should be gated");
   console.log("Database is ready, public signup is closed, and lawyer discovery is gated.");
 

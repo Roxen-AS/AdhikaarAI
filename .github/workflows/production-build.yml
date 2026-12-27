@@ -161,7 +161,17 @@ jobs:
             signal: AbortSignal.timeout(5000),
           });
           assert.equal(signup.status, 503);
-          assert.equal((await signup.json()).signupPaused, true);
+          const rejection = await signup.json();
+          assert.equal(rejection.signupPaused, true);
+          const gate = await fetch(`${process.env.BASE_URL}/api/auth/signup-status`, {
+            redirect: "error", signal: AbortSignal.timeout(5000),
+          });
+          assert.equal(gate.status, 200);
+          const closed = await gate.json();
+          assert.equal(closed.available, false);
+          assert.equal(closed.inviteOnly, false);
+          assert.ok(typeof rejection.error === "string" && rejection.error.trim());
+          assert.equal(closed.message, rejection.error, "The web signup notice must match the API refusal");
           const db = new Client({ connectionString: process.env.DATABASE_URL, connectionTimeoutMillis: 5000 });
           await db.connect();
           try {
