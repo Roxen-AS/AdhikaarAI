@@ -523,12 +523,16 @@ export default function ChatPage() {
     }
   };
 
-  const handleNewChat = () => {
-    if (isStreaming) return;
-    setCurrentConversationId(null);
+  // Clear case-specific text on navigation, while preserving failed sends for retry.
+  const selectConversation = (id: number | null) => {
+    if (isStreaming || activeRequest.current || (id !== null && id === currentConversationId)) return;
+    setInputValue("");
     setMessages([]);
     setSourceMatchHint("");
+    setCurrentConversationId(id);
   };
+
+  const handleNewChat = () => selectConversation(null);
 
   const handleDeleteConversation = async (
     id: number,
@@ -671,8 +675,7 @@ export default function ChatPage() {
                 }`}
                 onClick={() => {
                   if (isStreaming) return;
-                  setSourceMatchHint("");
-                  setCurrentConversationId(conv.id);
+                  selectConversation(conv.id);
                   onSelect?.();
                 }}
                 data-testid={`link-conversation-${conv.id}`}
