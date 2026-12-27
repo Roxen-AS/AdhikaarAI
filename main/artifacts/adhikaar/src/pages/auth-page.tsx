@@ -7,7 +7,7 @@ import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/contexts/AuthContext";
-import { LEGAL_DOCUMENT_VERSIONS } from "@workspace/api-zod";
+import { LEGAL_DOCUMENTS_PUBLISHED, LEGAL_DOCUMENT_VERSIONS } from "@workspace/api-zod";
 import logoPath from "@assets/AdikaarAI_Logo_1775754358123.png";
 
 type Tab = "login" | "signup";
@@ -318,6 +318,11 @@ export default function AuthPage() {
 
             {!forgotPassword && !resendMode && (tab === "signup" || legalAcceptanceRequired) && (
               <div className="space-y-3 rounded-lg border border-border bg-background/40 p-3">
+                {!LEGAL_DOCUMENTS_PUBLISHED && (
+                  <p className="text-sm leading-5 text-muted-foreground" role="note">
+                    The Terms and Privacy Notice are drafts for pilot review. Read both before continuing.
+                  </p>
+                )}
                 <div className="flex items-start gap-3 text-sm leading-5">
                   <Checkbox id="accept-terms" checked={acceptedTerms} onCheckedChange={(checked) => setAcceptedTerms(checked === true)} className="mt-0.5" />
                   <Label htmlFor="accept-terms" className="cursor-pointer font-normal">I agree to the <a href="/terms" target="_blank" rel="noreferrer" className="text-primary underline">Terms of Service</a> (version {LEGAL_DOCUMENT_VERSIONS.terms}).</Label>
