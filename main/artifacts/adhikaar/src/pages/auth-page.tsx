@@ -94,9 +94,11 @@ export default function AuthPage() {
     };
   }, [tab, requestingAccountEmail, signupCheckAttempt]);
 
+  const signupClosed = tab === "signup" && !requestingAccountEmail && !signupAvailable;
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (loading || (requestingAccountEmail && (checkingSignup || accountEmailAvailable !== true))) return;
+    if (signupClosed || loading || (requestingAccountEmail && (checkingSignup || accountEmailAvailable !== true))) return;
     setLoading(true);
     try {
       const legalAcceptance = {
@@ -223,149 +225,152 @@ export default function AuthPage() {
             <fieldset disabled={loading} className="min-w-0 p-6 space-y-4">
             {resendMode && <div className="space-y-1"><h2 className="text-lg font-semibold">Request a new verification email</h2><p className="text-sm text-muted-foreground">Enter the email address you used to create your account.</p></div>}
             {forgotPassword && <div className="space-y-1"><h2 className="text-lg font-semibold">Forgot your password?</h2><p className="text-sm text-muted-foreground">Enter your account email and we’ll send a reset link if an account exists.</p></div>}
-            {/* Role selector — signup only */}
-            {!forgotPassword && tab === "signup" && (
-              <div className="space-y-2">
-                <Label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">I am a</Label>
-                <div className="grid grid-cols-2 gap-3">
-                  {(["citizen", "lawyer"] as Role[]).map((r) => (
-                    <button
-                      type="button"
-                      key={r}
-                      aria-pressed={role === r}
-                      onClick={() => setRole(r)}
-                      className={`flex flex-col items-center gap-2 p-4 rounded-xl border-2 transition-all ${
-                        role === r
-                          ? "border-primary bg-primary/10 text-primary"
-                          : "border-border bg-background text-muted-foreground hover:border-primary/40"
-                      }`}
-                    >
-                      {r === "citizen" ? <User className="h-6 w-6" /> : <Briefcase className="h-6 w-6" />}
-                      <span className="text-sm font-semibold capitalize">{r}</span>
-                      <span className="text-xs text-center leading-tight opacity-70">
-                        {r === "citizen" ? "Seeking legal help" : "Legal professional"}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {!forgotPassword && !resendMode && tab === "signup" && !signupAvailable && (
+            {signupClosed ? (
               <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-background/60 p-3 text-sm text-muted-foreground">
                 <p role="status">{signupStatusMessage}</p>
                 {!checkingSignup && <Button type="button" size="sm" variant="outline" onClick={() => setSignupCheckAttempt(attempt => attempt + 1)}>Check again</Button>}
               </div>
-            )}
-            {!forgotPassword && !resendMode && tab === "signup" && signupAvailable && inviteOnly && (
-              <div className="space-y-1.5">
-                <Label htmlFor="invitation-code">Pilot invitation code</Label>
-                <Input id="invitation-code" type="password" value={invitationCode} onChange={(event) => setInvitationCode(event.target.value)} autoComplete="off" maxLength={32} required />
-                <p className="text-sm text-muted-foreground">Use the email address and code from your invitation.</p>
-              </div>
-            )}
+            ) : (
+              <>
+              {/* Role selector — signup only */}
+              {!forgotPassword && tab === "signup" && (
+                <div className="space-y-2">
+                  <Label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">I am a</Label>
+                  <div className="grid grid-cols-2 gap-3">
+                    {(["citizen", "lawyer"] as Role[]).map((r) => (
+                      <button
+                        type="button"
+                        key={r}
+                        aria-pressed={role === r}
+                        onClick={() => setRole(r)}
+                        className={`flex flex-col items-center gap-2 p-4 rounded-xl border-2 transition-all ${
+                          role === r
+                            ? "border-primary bg-primary/10 text-primary"
+                            : "border-border bg-background text-muted-foreground hover:border-primary/40"
+                        }`}
+                      >
+                        {r === "citizen" ? <User className="h-6 w-6" /> : <Briefcase className="h-6 w-6" />}
+                        <span className="text-sm font-semibold capitalize">{r}</span>
+                        <span className="text-xs text-center leading-tight opacity-70">
+                          {r === "citizen" ? "Seeking legal help" : "Legal professional"}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
 
-            {!forgotPassword && tab === "signup" && (
+              {!forgotPassword && !resendMode && tab === "signup" && signupAvailable && inviteOnly && (
+                <div className="space-y-1.5">
+                  <Label htmlFor="invitation-code">Pilot invitation code</Label>
+                  <Input id="invitation-code" type="password" value={invitationCode} onChange={(event) => setInvitationCode(event.target.value)} autoComplete="off" maxLength={32} required />
+                  <p className="text-sm text-muted-foreground">Use the email address and code from your invitation.</p>
+                </div>
+              )}
+
+              {!forgotPassword && tab === "signup" && (
+                <div className="space-y-1.5">
+                  <Label htmlFor="name" className="text-sm font-medium">Full Name</Label>
+                  <Input
+                    id="name"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="Your full name"
+                    required
+                    className="bg-input border-border"
+                  />
+                </div>
+              )}
+
               <div className="space-y-1.5">
-                <Label htmlFor="name" className="text-sm font-medium">Full Name</Label>
+                <Label htmlFor="email" className="text-sm font-medium">Email Address</Label>
                 <Input
-                  id="name"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="Your full name"
+                  id="email"
+                  type="email"
+                  value={email}
+                  onChange={(e) => { setEmail(e.target.value); setNotice(""); setVerificationEmail(""); }}
+                  placeholder="you@example.com"
                   required
                   className="bg-input border-border"
                 />
               </div>
-            )}
 
-            <div className="space-y-1.5">
-              <Label htmlFor="email" className="text-sm font-medium">Email Address</Label>
-              <Input
-                id="email"
-                type="email"
-                value={email}
-                onChange={(e) => { setEmail(e.target.value); setNotice(""); setVerificationEmail(""); }}
-                placeholder="you@example.com"
-                required
-                className="bg-input border-border"
-              />
-            </div>
-
-            {!forgotPassword && !resendMode && <div className="space-y-1.5">
-              <Label htmlFor="password" className="text-sm font-medium">Password</Label>
-              <div className="relative">
-                <Input
-                  id="password"
-                  type={showPass ? "text" : "password"}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder={tab === "signup" ? "Min. 8 characters" : "Your password"}
-                  required
-                  className="bg-input border-border pr-10"
-                />
-                <button
-                  type="button"
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                  onClick={() => setShowPass((v) => !v)}
-                >
-                  {showPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                </button>
-              </div>
-            </div>}
-
-            {notice && <div className="rounded-lg border border-border bg-background/60 p-3 text-sm text-muted-foreground" role="status">{notice}{verificationEmail && <Button type="button" variant="link" className="mt-1 h-auto p-0 text-primary" onClick={() => { setEmail(verificationEmail); setNotice(""); setVerificationEmail(""); setResendMode(true); }} disabled={loading}>Resend verification email</Button>}</div>}
-
-            {!forgotPassword && !resendMode && (tab === "signup" || legalAcceptanceRequired) && (
-              <div className="space-y-3 rounded-lg border border-border bg-background/40 p-3">
-                {!LEGAL_DOCUMENTS_PUBLISHED && (
-                  <p className="text-sm leading-5 text-muted-foreground" role="note">
-                    The Terms and Privacy Notice are drafts for pilot review. Read both before continuing.
-                  </p>
-                )}
-                <div className="flex items-start gap-3 text-sm leading-5">
-                  <Checkbox id="accept-terms" checked={acceptedTerms} onCheckedChange={(checked) => setAcceptedTerms(checked === true)} className="mt-0.5" />
-                  <Label htmlFor="accept-terms" className="cursor-pointer font-normal">I agree to the <a href="/terms" target="_blank" rel="noreferrer" className="text-primary underline">Terms of Service</a> (version {LEGAL_DOCUMENT_VERSIONS.terms}).</Label>
+              {!forgotPassword && !resendMode && <div className="space-y-1.5">
+                <Label htmlFor="password" className="text-sm font-medium">Password</Label>
+                <div className="relative">
+                  <Input
+                    id="password"
+                    type={showPass ? "text" : "password"}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder={tab === "signup" ? "Min. 8 characters" : "Your password"}
+                    required
+                    className="bg-input border-border pr-10"
+                  />
+                  <button
+                    type="button"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                    onClick={() => setShowPass((v) => !v)}
+                  >
+                    {showPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
                 </div>
-                <div className="flex items-start gap-3 text-sm leading-5">
-                  <Checkbox id="acknowledge-privacy" checked={acknowledgedPrivacyNotice} onCheckedChange={(checked) => setAcknowledgedPrivacyNotice(checked === true)} className="mt-0.5" />
-                  <Label htmlFor="acknowledge-privacy" className="cursor-pointer font-normal">I have read the <a href="/privacy" target="_blank" rel="noreferrer" className="text-primary underline">Privacy Notice</a> (version {LEGAL_DOCUMENT_VERSIONS.privacyNotice}).</Label>
+              </div>}
+
+              {notice && <div className="rounded-lg border border-border bg-background/60 p-3 text-sm text-muted-foreground" role="status">{notice}{verificationEmail && <Button type="button" variant="link" className="mt-1 h-auto p-0 text-primary" onClick={() => { setEmail(verificationEmail); setNotice(""); setVerificationEmail(""); setResendMode(true); }} disabled={loading}>Resend verification email</Button>}</div>}
+
+              {!forgotPassword && !resendMode && (tab === "signup" || legalAcceptanceRequired) && (
+                <div className="space-y-3 rounded-lg border border-border bg-background/40 p-3">
+                  {!LEGAL_DOCUMENTS_PUBLISHED && (
+                    <p className="text-sm leading-5 text-muted-foreground" role="note">
+                      The Terms and Privacy Notice are drafts for pilot review. Read both before continuing.
+                    </p>
+                  )}
+                  <div className="flex items-start gap-3 text-sm leading-5">
+                    <Checkbox id="accept-terms" checked={acceptedTerms} onCheckedChange={(checked) => setAcceptedTerms(checked === true)} className="mt-0.5" />
+                    <Label htmlFor="accept-terms" className="cursor-pointer font-normal">I agree to the <a href="/terms" target="_blank" rel="noreferrer" className="text-primary underline">Terms of Service</a> (version {LEGAL_DOCUMENT_VERSIONS.terms}).</Label>
+                  </div>
+                  <div className="flex items-start gap-3 text-sm leading-5">
+                    <Checkbox id="acknowledge-privacy" checked={acknowledgedPrivacyNotice} onCheckedChange={(checked) => setAcknowledgedPrivacyNotice(checked === true)} className="mt-0.5" />
+                    <Label htmlFor="acknowledge-privacy" className="cursor-pointer font-normal">I have read the <a href="/privacy" target="_blank" rel="noreferrer" className="text-primary underline">Privacy Notice</a> (version {LEGAL_DOCUMENT_VERSIONS.privacyNotice}).</Label>
+                  </div>
                 </div>
-              </div>
-            )}
-
-            {requestingAccountEmail && (checkingSignup || accountEmailAvailable !== true) && (
-              <div role="status" className="rounded-lg border border-border bg-background/60 p-3 text-sm text-muted-foreground">
-                {checkingSignup ? signupStatusMessage : accountEmailAvailable === false
-                  ? "Account email is currently unavailable. Contact support for help accessing your account."
-                  : "We couldn’t check whether account email is available."}
-                {!checkingSignup && (
-                  <Button type="button" variant="link" className="mt-1 block h-auto p-0 text-primary" onClick={() => setSignupCheckAttempt(attempt => attempt + 1)}>
-                    Check again
-                  </Button>
-                )}
-              </div>
-            )}
-
-            <Button
-              type="submit"
-              className="w-full bg-primary text-primary-foreground hover:bg-primary/90 h-11 font-semibold mt-2"
-              disabled={loading || (requestingAccountEmail && (checkingSignup || accountEmailAvailable !== true)) || (!forgotPassword && !resendMode && ((tab === "signup" && !signupAvailable) || ((tab === "signup" || legalAcceptanceRequired) && (!acceptedTerms || !acknowledgedPrivacyNotice))))}
-            >
-              {loading ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : resendMode ? (
-                "Send verification email"
-              ) : forgotPassword ? (
-                "Send reset link"
-              ) : tab === "login" ? (
-                "Sign In"
-              ) : !signupAvailable ? (
-                checkingSignup ? "Checking availability…" : "Sign-up unavailable"
-              ) : (
-                `Create ${role === "lawyer" ? "Lawyer" : "Citizen"} Account`
               )}
-            </Button>
+
+              {requestingAccountEmail && (checkingSignup || accountEmailAvailable !== true) && (
+                <div role="status" className="rounded-lg border border-border bg-background/60 p-3 text-sm text-muted-foreground">
+                  {checkingSignup ? signupStatusMessage : accountEmailAvailable === false
+                    ? "Account email is currently unavailable. Contact support for help accessing your account."
+                    : "We couldn’t check whether account email is available."}
+                  {!checkingSignup && (
+                    <Button type="button" variant="link" className="mt-1 block h-auto p-0 text-primary" onClick={() => setSignupCheckAttempt(attempt => attempt + 1)}>
+                      Check again
+                    </Button>
+                  )}
+                </div>
+              )}
+
+              <Button
+                type="submit"
+                className="w-full bg-primary text-primary-foreground hover:bg-primary/90 h-11 font-semibold mt-2"
+                disabled={loading || (requestingAccountEmail && (checkingSignup || accountEmailAvailable !== true)) || (!forgotPassword && !resendMode && ((tab === "signup" && !signupAvailable) || ((tab === "signup" || legalAcceptanceRequired) && (!acceptedTerms || !acknowledgedPrivacyNotice))))}
+              >
+                {loading ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : resendMode ? (
+                  "Send verification email"
+                ) : forgotPassword ? (
+                  "Send reset link"
+                ) : tab === "login" ? (
+                  "Sign In"
+                ) : !signupAvailable ? (
+                  checkingSignup ? "Checking availability…" : "Sign-up unavailable"
+                ) : (
+                  `Create ${role === "lawyer" ? "Lawyer" : "Citizen"} Account`
+                )}
+              </Button>
+              </>
+            )}
 
             {resendMode ? <p className="text-center text-xs"><button type="button" className="text-primary hover:underline" onClick={() => { setResendMode(false); setNotice(""); setLocation("/auth", { replace: true }); }}>Back to sign in</button></p> : forgotPassword ? <p className="text-center text-xs text-muted-foreground pt-1"><button type="button" className="text-primary hover:underline font-medium" onClick={() => { setForgotPassword(false); setNotice(""); setLocation("/auth", { replace: true }); }}>Back to sign in</button></p> : tab === "login" ? <p className="text-right text-xs"><button type="button" className="text-primary hover:underline" onClick={() => { setForgotPassword(true); setNotice(""); setVerificationEmail(""); }}>Forgot password?</button></p> : null}
 
