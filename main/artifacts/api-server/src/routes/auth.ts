@@ -58,9 +58,13 @@ function normalizeEmail(value: unknown): string | null {
   return email;
 }
 
-function isUniqueViolation(error: unknown): boolean {
-  return typeof error === "object" && error !== null && "code" in error
-    && (error as { code?: unknown }).code === "23505";
+function isSignupEmailConflict(error: unknown): boolean {
+  // Drizzle can wrap the PostgreSQL error in a query error.
+  for (const candidate of [error, error instanceof Error ? error.cause : undefined]) {
+    if (candidate && typeof candidate === "object" && "code" in candidate && candidate.code === "23505"
+      && "constraint" in candidate && candidate.constraint === "users_email_unique") return true;
+  }
+  return false;
 }
 
 async function recordCurrentLegalAcceptances(userId: number, accepted: boolean): Promise<boolean> {
@@ -307,7 +311,7 @@ router.post("/auth/signup", async (req, res): Promise<void> => {
 
     res.status(201).json({ id: user.id, email: user.email, name: user.name, role: user.role, isPlatformAdmin: user.isPlatformAdmin });
   } catch (err) {
-    if (isUniqueViolation(err)) {
+    if (isSignupEmailConflict(err)) {
       res.status(409).json(signupAccountConflict);
       return;
     }

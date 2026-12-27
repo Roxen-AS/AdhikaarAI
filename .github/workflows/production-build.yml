@@ -200,6 +200,13 @@ jobs:
           BASE_URL="$base" node scripts/check-ci-mobile-sessions.mjs \
             "$RUNNER_TEMP/pilot-key.pem" "$RUNNER_TEMP/pilot-cert.pem"
 
+          # Keep the production signup gate intact above. Only this local fixture permits synthetic registration.
+          kill "$server_pid"
+          wait "$server_pid" || true
+          server_pid=
+          NODE_ENV=test RESEND_API_KEY="" start_smoke_server
+          node scripts/check-ci-signup-race.mjs
+
   android:
     needs: build
     runs-on: ubuntu-24.04
