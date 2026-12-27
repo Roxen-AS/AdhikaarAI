@@ -265,9 +265,14 @@ try {
   }
   const sensitive = await json(path, 400, citizen.cookie, prompt(marker + " Aadhaar number: 0000 0000 0000"));
   assert.match(sensitive.error, /remove identity numbers/i);
-  for (const secret of ["PAN card: ABCDE1234F", "Aadhaar: ۱۲۳۴ ۵۶۷۸ ۹۰۱۲"]) {
-    await json(path, 400, citizen.cookie, prompt(marker + " " + secret));
+  // Keep privacy probes separate from the citizen rate-limit scenario.
+  const privacyUser = await account("citizen");
+  const privacyChat = await json("/openai/conversations", 201, privacyUser.cookie, { title: "Privacy", mode: "citizen", language: "en" });
+  const privacyPath = "/openai/conversations/" + privacyChat.id + "/messages";
+  for (const secret of [JSON.stringify({ password: "synthetic-secret" }), "Aadhaar: 1234\u20115678\u20119012", "PAN card: ABCDE1234F", "Aadhaar: ۱۲۳۴ ۵۶۷۸ ۹۰۱۲"]) {
+    await json(privacyPath, 400, privacyUser.cookie, prompt(marker + " " + secret));
   }
+  assert.deepEqual((await json("/openai/conversations/" + privacyChat.id, 200, privacyUser.cookie)).messages, []);
   assert.equal(modelCalls, 0);
   assert.equal(fallbackCalls, 0);
   await usage(0);
