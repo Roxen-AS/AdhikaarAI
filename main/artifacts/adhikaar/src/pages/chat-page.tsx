@@ -524,8 +524,10 @@ export default function ChatPage() {
   };
 
   // Clear case-specific text on navigation, while preserving failed sends for retry.
+  const navigationVersion = useRef(0);
   const selectConversation = (id: number | null) => {
     if (isStreaming || activeRequest.current || (id !== null && id === currentConversationId)) return;
+    navigationVersion.current++;
     setInputValue("");
     setMessages([]);
     setSourceMatchHint("");
@@ -541,11 +543,12 @@ export default function ChatPage() {
     e.stopPropagation();
     if (isStreaming) return;
     try {
+      const versionAtDelete = navigationVersion.current;
       await deleteConversation.mutateAsync({ id });
       queryClient.invalidateQueries({
         queryKey: getListOpenaiConversationsQueryKey(),
       });
-      if (currentConversationId === id) handleNewChat();
+      if (currentConversationId === id && versionAtDelete === navigationVersion.current) handleNewChat();
     } catch {
       toast({
         title: "Error",
