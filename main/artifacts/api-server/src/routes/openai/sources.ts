@@ -117,7 +117,7 @@ function legalSearchQuery(question: string): string {
   ).trim();
 }
 
-function explicitStatuteSections(question: string): { title: string; section: string }[] {
+function explicitStatuteSections(question: string): { title: string; section: string }[] | null {
   const titles: Record<string, string> = {
     BNSS: "Bharatiya Nagarik Suraksha Sanhita",
     "BHARATIYA NAGARIK SURAKSHA SANHITA": "Bharatiya Nagarik Suraksha Sanhita",
@@ -129,20 +129,23 @@ function explicitStatuteSections(question: string): { title: string; section: st
     "CPA 2019": "Consumer Protection Act, 2019",
   };
   const matches = question.matchAll(/\bsections?\s+(\d{1,3}[a-z]?)(?:\s*\(\w+\))*\s+(?:of\s+(?:the\s+)?)?(BNSS|BNS|BSA|Bharatiya\s+Nagarik\s+Suraksha\s+Sanhita|Bharatiya\s+Nyaya\s+Sanhita|Bharatiya\s+Sakshya\s+Adhiniyam|Consumer\s+Protection\s+Act|CPA\s+2019)\b(?:\s*,?\s*(\d{4})\b)?/gi);
-  return [...matches]
-    .flatMap(([, section, act, year]) => {
-      const normalizedAct = act.toUpperCase().replace(/\s+/g, " ");
-      const title = titles[normalizedAct];
-      const expectedYear = title.includes("Consumer Protection Act") ? "2019" : "2023";
-      return year && year !== expectedYear ? [] : [{ title, section: section.toUpperCase() }];
-    })
-    .slice(0, 5);
+  const requests = [...matches];
+  if (requests.length > 5) return null;
+  const sections = [];
+  for (const [, section, act, year] of requests) {
+    const title = titles[act.toUpperCase().replace(/\s+/g, " ")];
+    const expectedYear = title.includes("Consumer Protection Act") ? "2019" : "2023";
+    if (year && year !== expectedYear) return null;
+    sections.push({ title, section: section.toUpperCase() });
+  }
+  return sections;
 }
 
 /** Return only reviewed, active material whose metadata and full chunk text still match its approval digest. */
 export async function retrieveLegalSources(query: string): Promise<RetrievedLegalSource[]> {
   const searchQuery = legalSearchQuery(query);
-  if (!searchQuery) return [];
+  const requestedSections = explicitStatuteSections(query);
+  if (!searchQuery || !requestedSections) return [];
   const client = await pool.connect();
   try {
     await client.query("begin isolation level repeatable read read only");
@@ -171,7 +174,7 @@ export async function retrieveLegalSources(query: string): Promise<RetrievedLega
            case when exact_section then 1 else 0 end
              + ts_rank(searchable, exact_query) as relevance
          from eligible_chunks cross join search_terms
-         where exact_section or (querytree(exact_query) not in ('', 'T')
+         where exact_section or (not exists (select 1 from requested) and querytree(exact_query) not in ('', 'T')
            and querytree(english_query) not in ('', 'T') and searchable @@ exact_query)
        ),
        matched as (
@@ -179,7 +182,7 @@ export async function retrieveLegalSources(query: string): Promise<RetrievedLega
          union all
          select source_id, chunk_id, ts_rank(english_searchable, english_query) as relevance
          from eligible_chunks cross join search_terms
-         where not exists (select 1 from exact_matches)
+         where not exists (select 1 from requested) and not exists (select 1 from exact_matches)
            and querytree(english_query) not in ('', 'T')
            and english_searchable @@ english_query
        ),
@@ -206,7 +209,7 @@ export async function retrieveLegalSources(query: string): Promise<RetrievedLega
        join legal_source_chunks lsc on lsc.id = matched.chunk_id
        order by matched.relevance desc, ls.id, lsc.ordinal
        limit 50`,
-      [searchQuery, legalSourceReviewCutoff(now), now, JSON.stringify(explicitStatuteSections(query))],
+      [searchQuery, legalSourceReviewCutoff(now), now, JSON.stringify(requestedSections)],
     );
     if (!candidates.rowCount) {
       await client.query("commit");
@@ -225,12 +228,18 @@ export async function retrieveLegalSources(query: string): Promise<RetrievedLega
     const validDigests = matchingReviewDigests(integrityRows.rows);
     await client.query("commit");
 
-    return candidates.rows
+    const reviewed = candidates.rows
       .flatMap(({ sourceId, relevance: _relevance, ...source }) => {
         const reviewDigest = validDigests.get(sourceId);
         return reviewDigest ? [{ ...source, reviewDigest }] : [];
       })
       .slice(0, 5);
+    // A partial comparison can mislead even when every returned excerpt is reviewed.
+    if (requestedSections.some(request => !reviewed.some(source =>
+      source.title.toLowerCase().includes(request.title.toLowerCase()) &&
+      source.section?.toUpperCase() === request.section
+    ))) return [];
+    return reviewed;
   } catch (err) {
     await client.query("rollback").catch(() => undefined);
     throw err;

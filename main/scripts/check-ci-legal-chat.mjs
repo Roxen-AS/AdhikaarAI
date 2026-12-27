@@ -365,8 +365,15 @@ try {
       "insert into legal_sources(title,citation,official_url,source_as_of,content_sha256) values ($1,$1,'https://www.indiacode.nic.in/synthetic','Test version',$2) returning id",
       [title, randomUUID()],
     );
-    await db.query("insert into legal_source_chunks(source_id,ordinal,section,heading,content) values($1,0,'7','Fixture','Synthetic passage without the statute name')", [act.id]);
+    await db.query("insert into legal_source_chunks(source_id,ordinal,section,heading,content) values($1,0,'7','Fixture','Synthetic cross-reference to section 8 of BSA and section 8 of the Consumer Protection Act, 2019')", [act.id]);
     await approve("/legal-sources/" + act.id);
+    const probe = await account("citizen");
+    const probeChat = await json("/openai/conversations", 201, probe.cookie, { title: "Source check", mode: "citizen", language: "en" });
+    const probePath = "/openai/conversations/" + probeChat.id + "/messages";
+    const beforeMissingSection = [modelCalls, fallbackCalls];
+    await json(probePath, 422, probe.cookie, prompt(query.replace("section 7", "section 8").replace("Section 7", "Section 8")));
+    await json(probePath, 422, probe.cookie, prompt(query + " and section 8 of BSA"));
+    assert.deepEqual([modelCalls, fallbackCalls], beforeMissingSection, "A cross-reference cannot substitute for the requested section");
     await json(path, 422, citizen.cookie, prompt(wrongYear));
     const answer = await request(path, citizen.cookie, prompt(query));
     assert.equal(answer.status, 200);
