@@ -1,10 +1,11 @@
+import { nativeApiOrigin } from "../artifacts/adhikaar/src/lib/native-api-origin.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { LEGAL_DOCUMENT_VERSIONS } from "../lib/api-zod/src/legal-acceptance.ts";
 
 const origin = new URL(process.argv[2] ?? "");
 const localCi = origin.protocol === "http:" && origin.hostname === "127.0.0.1";
-if ((!localCi && origin.protocol !== "https:") || origin.username || origin.password
+if ((!localCi && !nativeApiOrigin(process.argv[2])) || origin.username || origin.password
   || origin.pathname !== "/" || origin.search || origin.hash) {
   throw new Error("Provide the HTTPS origin of the pilot deployment or a loopback HTTP origin for CI.");
 }
