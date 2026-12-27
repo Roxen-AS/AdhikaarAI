@@ -204,8 +204,16 @@ jobs:
           kill "$server_pid"
           wait "$server_pid" || true
           server_pid=
-          NODE_ENV=test RESEND_API_KEY="" start_smoke_server
+                    NODE_ENV=test RESEND_API_KEY="" start_smoke_server
           node scripts/check-ci-signup-race.mjs
+          kill "$server_pid"
+          wait "$server_pid" || true
+          server_pid=
+          export CI_INVITE_EMAIL="race-$(node -p 'crypto.randomUUID()')@example.invalid"
+          export CI_INVITE_CODE="$(node -p 'crypto.randomBytes(24).toString("base64url")')"
+          export PILOT_SIGNUP_INVITES="$CI_INVITE_EMAIL=$(node -p 'crypto.createHash("sha256").update(process.env.CI_INVITE_CODE).digest("hex")')"
+          NODE_ENV=test PUBLIC_SIGNUP_ENABLED=false RESEND_API_KEY="" start_smoke_server
+          node scripts/check-ci-signup-race.mjs --invited
 
   android:
     needs: build

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { LEGAL_DOCUMENT_VERSIONS as v } from "../lib/api-zod/src/legal-acceptance.ts";
 
 const url = new URL(process.env.DATABASE_URL);
@@ -14,25 +14,36 @@ assert.ok(Number.isInteger(port) && port > 0 && port <= 65535);
 const base = "http://127.0.0.1:" + port + "/api";
 await db.connect();
 try {
-  const email = randomUUID() + "@example.invalid";
-  const signup = () => fetch(base + "/auth/signup", {
+  const invited = process.argv[2] === "--invited";
+  const email = invited ? process.env.CI_INVITE_EMAIL : "race-" + randomUUID() + "@example.invalid";
+  assert.match(email ?? "", /^race-[a-f0-9-]{36}@example\.invalid$/);
+  const signup = (invitationCode) => fetch(base + "/auth/signup", {
     method: "POST", redirect: "error", signal: AbortSignal.timeout(20000),
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      email, password: randomUUID(), role: "citizen", name: "Synthetic QA",
+      email, invitationCode, password: randomUUID(), role: "citizen", name: "Synthetic QA",
       acceptedTerms: true, acknowledgedPrivacyNotice: true,
       termsVersion: v.terms, privacyNoticeVersion: v.privacyNotice,
     }),
   });
-  const responses = await Promise.all([signup(), signup()]);
-  assert.deepEqual(responses.map(r => r.status).sort(), [201, 409]);
+  const code = invited ? process.env.CI_INVITE_CODE : undefined;
+  if (invited) {
+    assert.match(code ?? "", /^[A-Za-z0-9_-]{32}$/);
+    assert.equal((await signup((code[0] === "x" ? "y" : "x").repeat(32))).status, 403);
+  }
+  const responses = await Promise.all([signup(code), signup(code)]);
+  assert.deepEqual(responses.map(r => r.status).sort(), [201, invited ? 403 : 409]);
+  if (invited) {
+    const redeemed = await db.query("select count(*)::int as n from pilot_invite_redemptions where code_hash=$1", [createHash("sha256").update(code).digest("hex")]);
+    assert.equal(redeemed.rows[0].n, 1);
+  }
   const result = await db.query(`
     select count(*)::int as accounts,
       (select count(*)::int from wallets where user_id in (select id from users where email=$1)) as wallets,
       (select count(*)::int from user_legal_acceptances where user_id in (select id from users where email=$1)) as documents
     from users where email=$1`, [email]);
   assert.deepEqual(result.rows[0], { accounts: 1, wallets: 1, documents: 2 });
-  console.log("Concurrent signup returned 201 and 409 with one user, one wallet and two document records.");
+  console.log("Concurrent signup passed:", responses.map(r => r.status), "one account, one wallet, two document records.");
 } finally {
   await db.end();
 }

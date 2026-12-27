@@ -156,6 +156,13 @@ const signupAccountConflict = {
   error: "An account with this email already exists. Sign in or request a new verification email.",
 };
 
+function requiresPilotInvitation() {
+  return process.env.PUBLIC_SIGNUP_ENABLED !== "true" && (
+    process.env.NODE_ENV === "production" ||
+    (process.env.NODE_ENV === "test" && Boolean(process.env.PILOT_SIGNUP_INVITES))
+  );
+}
+
 function getSignupPauseReason(): string | null {
   if (process.env.NODE_ENV !== "production") return null;
   if (!LEGAL_DOCUMENTS_PUBLISHED || process.env.LEGAL_DOCUMENTS_FINALIZED !== "true") {
@@ -187,7 +194,7 @@ function getSignupPauseReason(): string | null {
 router.get("/auth/signup-status", (_req, res): void => {
   res.setHeader("Cache-Control", "no-store");
   const message = getSignupPauseReason();
-  const inviteOnly = message === null && process.env.NODE_ENV === "production" && process.env.PUBLIC_SIGNUP_ENABLED !== "true";
+  const inviteOnly = message === null && requiresPilotInvitation();
   res.json({ available: message === null, message, inviteOnly, accountEmailAvailable: isAuthEmailConfigured() });
 });
 
@@ -237,7 +244,7 @@ router.post("/auth/signup", async (req, res): Promise<void> => {
     ])) return;
 
     let inviteHash: string | undefined;
-    if (process.env.NODE_ENV === "production" && process.env.PUBLIC_SIGNUP_ENABLED !== "true") {
+    if (requiresPilotInvitation()) {
       const expected = pilotInvitations().get(email);
       const code = typeof req.body?.invitationCode === "string" ? req.body.invitationCode.trim() : "";
       if (!expected || !/^[A-Za-z0-9_-]{32}$/.test(code)
