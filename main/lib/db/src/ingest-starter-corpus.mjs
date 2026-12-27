@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
@@ -14,6 +16,23 @@ if (args.length === 0 && !process.env.DATABASE_URL) {
 const ingest = fileURLToPath(new URL("./ingest-legal-text.mjs", import.meta.url));
 const corpus = new URL("../../../data/legal-sources/official-acts/", import.meta.url);
 const sources = ["bns-2023", "bnss-2023", "bsa-2023", "consumer-protection-2019"];
+
+// Check all files before any database write. A matching snapshot is not legal approval.
+const baseline = JSON.parse(readFileSync(new URL("review-baseline.json", corpus), "utf8"));
+const digest = value => createHash("sha256").update(value).digest("hex");
+for (const source of sources) {
+  const read = suffix => readFileSync(new URL(source + suffix, corpus));
+  const actual = {
+    pdf: digest(read(".pdf")),
+    text: digest(read(".txt").toString("utf8").replaceAll("\r\n", "\n")),
+    metadata: digest(JSON.stringify(JSON.parse(read(".manifest.json").toString("utf8")))),
+  };
+  for (const [field, value] of Object.entries(actual)) {
+    if (baseline[source]?.[field] !== value) {
+      throw new Error(source + " " + field + " changed. Review the official copy, extraction and metadata before updating the baseline.");
+    }
+  }
+}
 
 for (const source of sources) {
   const manifest = fileURLToPath(new URL(`${source}.manifest.json`, corpus));

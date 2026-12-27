@@ -1,0 +1,22 @@
+{
+  "bns-2023": {
+    "pdf": "c9da896e7a16c481a46235789f74f545b7a9ed7f3a5c8049d0b1b9252c6731f4",
+    "text": "0baf0a6e0b806901dcfd452fbab1581f3e27c3f6999064499b6d02800fa7a77f",
+    "metadata": "99e4e89631edd7db70bc9a97cf4868a874b0acdf8b9d036ed05fed0ca1b0aa69"
+  },
+  "bnss-2023": {
+    "pdf": "5e60e2afe30d0fe7eca4f8126301146b76c86a444e690581f81eb564843517fe",
+    "text": "b9c5d14e2f8b46de712f370ac37a06d2ee6b42e40ef9135cb2d999623b4a6868",
+    "metadata": "bf2a70f488a9353d70cf54ea328307d5cb7ba0a2a1340574e462f51fdecdd180"
+  },
+  "bsa-2023": {
+    "pdf": "13e2b6eb66add222c7262ccaa0b08d58e48ca22cdf0953f6541123ef039de239",
+    "text": "9f492d16a92bff1759c402ea951168811dab009f57e244309dcbec567ff463f6",
+    "metadata": "98b6f6b1ba3101b5c90056dd6678bcc14201fde0ef6e65e3d3b75b8eb0b03733"
+  },
+  "consumer-protection-2019": {
+    "pdf": "0ae7f82ab5b77d50087cd4cd2dd2dbc12755c0bdb31371fdefd042b020d50756",
+    "text": "a91eb82b3f9e9367ca07572a58053a7ad11f9403086ffad13b3f586873d0505a",
+    "metadata": "706f33d6b698c30e3046baacd7316b65ad00ed46386abb6876d178c17cffedab"
+  }
+}
