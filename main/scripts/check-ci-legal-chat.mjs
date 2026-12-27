@@ -366,10 +366,22 @@ try {
       [title, randomUUID()],
     );
     await db.query("insert into legal_source_chunks(source_id,ordinal,section,heading,content) values($1,0,'7','Fixture','Synthetic cross-reference to section 8 of BSA and section 8 of the Consumer Protection Act, 2019')", [act.id]);
+    await db.query(`insert into legal_source_chunks(source_id,ordinal,section,heading,content)
+      select $1,n,case when n=55 then '9' else '7' end,'Fixture','Synthetic text ' || n
+      from generate_series(1,55) as n`, [act.id]);
     await approve("/legal-sources/" + act.id);
     const probe = await account("citizen");
     const probeChat = await json("/openai/conversations", 201, probe.cookie, { title: "Source check", mode: "citizen", language: "en" });
     const probePath = "/openai/conversations/" + probeChat.id + "/messages";
+    if (title.includes("Sakshya")) {
+      const comparison = await request(probePath, probe.cookie, prompt(query + " and section 9 of BSA"));
+      assert.equal(comparison.status, 200, "Long section must not crowd out another requested section");
+      const first = (await comparison.text()).split("\n").find(line => line.startsWith("data: "));
+      const { sources } = JSON.parse(first.slice(6));
+      assert.ok(sources.length <= 5);
+      assert.deepEqual(new Set(sources.map(source => source.section)), new Set(["7", "9"]));
+
+    }
     const beforeMissingSection = [modelCalls, fallbackCalls];
     await json(probePath, 422, probe.cookie, prompt("BSA Section 8"));
     await json(probePath, 422, probe.cookie, prompt("Sections 7 and 8 of BSA"));

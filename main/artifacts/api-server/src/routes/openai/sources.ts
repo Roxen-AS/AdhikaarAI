@@ -184,7 +184,11 @@ export async function retrieveLegalSources(query: string): Promise<RetrievedLega
        join relevant_sources using (source_id)
        join legal_sources ls on ls.id = matched.source_id
        join legal_source_chunks lsc on lsc.id = matched.chunk_id
-       order by matched.relevance desc, ls.id, lsc.ordinal
+       -- Reserve the first round for one excerpt per requested section before
+       -- filling remaining slots with the next most relevant passages.
+       order by case when exists (select 1 from requested) then
+         row_number() over (partition by ls.id, upper(lsc.section) order by matched.relevance desc, lsc.ordinal)
+       end, matched.relevance desc, ls.id, lsc.ordinal
        limit 50`,
       [searchQuery, legalSourceReviewCutoff(now), now, JSON.stringify(requestedSections)],
     );
