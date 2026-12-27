@@ -137,9 +137,9 @@ async function verifyPilot() {
         privacyNoticeVersion: LEGAL_DOCUMENT_VERSIONS.privacyNotice,
       }),
     });
-    const status = uninvited.status;
-    await uninvited.body?.cancel();
-    assert.equal(status, 403, "Invite-only signup must reject an otherwise valid request without an invitation");
+    assert.equal(uninvited.status, 403, "Invite-only signup must reject an otherwise valid request without an invitation");
+    assert.equal((await uninvited.json()).code, "INVITATION_REQUIRED",
+      "A generic HTTP denial cannot verify the invitation gate");
     console.log("Invite-only signup rejected an uninvited account request.");
   }
 

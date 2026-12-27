@@ -249,7 +249,7 @@ router.post("/auth/signup", async (req, res): Promise<void> => {
       const code = typeof req.body?.invitationCode === "string" ? req.body.invitationCode.trim() : "";
       if (!expected || !/^[A-Za-z0-9_-]{32}$/.test(code)
         || !timingSafeEqual(Buffer.from(expected, "hex"), Buffer.from(hashAuthActionToken(code), "hex"))) {
-        res.status(403).json({ error: "Use the email address and code from your pilot invitation." });
+        res.status(403).json({ code: "INVITATION_REQUIRED", error: "Use the email address and code from your pilot invitation." });
         return;
       }
       inviteHash = expected;
@@ -288,7 +288,7 @@ router.post("/auth/signup", async (req, res): Promise<void> => {
     });
 
     if (!user) {
-      res.status(403).json({ error: "This pilot invitation has already been used. Ask the pilot organizer for a new code." });
+      res.status(403).json({ code: "INVITATION_REDEEMED", error: "This pilot invitation has already been used. Ask the pilot organizer for a new code." });
       return;
     }
 

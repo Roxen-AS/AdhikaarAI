@@ -32,6 +32,7 @@ try {
     const other = "other-" + randomUUID() + "@example.invalid";
     const mismatch = await signup(code, other);
     assert.equal(mismatch.status, 403);
+    assert.equal((await mismatch.json()).code, "INVITATION_REQUIRED");
     assert.equal((await db.query("select id from users where email=$1", [other])).rowCount, 0);
     console.log("A valid invitation for another email was rejected without creating an account.");
     assert.equal((await signup((code[0] === "x" ? "y" : "x").repeat(32))).status, 403);
@@ -39,6 +40,8 @@ try {
   const responses = await Promise.all([signup(code), signup(code)]);
   assert.deepEqual(responses.map(r => r.status).sort(), [201, invited ? 403 : 409]);
   if (invited) {
+    const rejected = responses.find(r => r.status === 403);
+    assert.equal((await rejected.json()).code, "INVITATION_REDEEMED");
     const redeemed = await db.query("select count(*)::int as n from pilot_invite_redemptions where code_hash=$1", [createHash("sha256").update(code).digest("hex")]);
     assert.equal(redeemed.rows[0].n, 1);
   }
