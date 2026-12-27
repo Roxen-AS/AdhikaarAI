@@ -26,12 +26,18 @@ let fallbackCalls = 0;
 const [key, cert] = await Promise.all([readFile(process.argv[2]), readFile(process.argv[3])]);
 const fallbackKey = randomUUID();
 const webhookSecret = randomUUID();
+const readPrompt = async req => {
+  const chunks = [];
+  for await (const chunk of req) chunks.push(chunk);
+  return JSON.parse(Buffer.concat(chunks).toString("utf8")).messages;
+};
+let primaryMessages, fallbackMessages;
 const fallbackProvider = createHttpsServer({ key, cert }, async (req, res) => {
   if (req.headers.authorization !== "Bearer " + fallbackKey) {
     res.writeHead(401).end();
     return;
   }
-  for await (const _chunk of req) { /* Consume the synthetic request. */ }
+  fallbackMessages = await readPrompt(req);
   fallbackCalls++;
   res.writeHead(200, { "Content-Type": "text/event-stream" });
   res.end("data: " + JSON.stringify({
@@ -40,7 +46,7 @@ const fallbackProvider = createHttpsServer({ key, cert }, async (req, res) => {
 });
 const provider = createHttpsServer({ key, cert }, async (req, res) => {
   try {
-    for await (const _chunk of req) { /* Consume the synthetic request. */ }
+    primaryMessages = await readPrompt(req);
     modelCalls++;
     await beforeReply?.();
     res.writeHead(200, { "Content-Type": "text/event-stream" });
@@ -303,10 +309,21 @@ try {
   await usage(1);
   assert.equal(fallbackCalls, 3, "Only failed primary attempts should reach the fallback");
 
+  const safeHistory = "Earlier public question " + randomUUID();
+  const privateHistory = randomUUID();
+  await db.query("insert into messages(conversation_id,role,content) values ($1,'user',$2),($1,'user',$3)",
+    [conversation.id, safeHistory, JSON.stringify({ password: privateHistory })]);
   reply = "Primary failed [9]";
   fallbackReply = "Synthetic fallback answer [1]";
   assert.equal((await send())[0].content, fallbackReply);
   assert.equal(fallbackCalls, 4);
+  for (const context of [primaryMessages, fallbackMessages]) {
+    assert.ok(context.some(message => message.content === safeHistory), "Safe history must reach the model");
+    assert.ok(!JSON.stringify(context).includes(privateHistory), "Sensitive history must stay local");
+  }
+  const removed = await db.query("delete from messages where conversation_id=$1 and content in ($2,$3)",
+    [conversation.id, safeHistory, JSON.stringify({ password: privateHistory })]);
+  assert.equal(removed.rowCount, 2);
   await usage(2);
 
   reply = "Synthetic answer [1]";
