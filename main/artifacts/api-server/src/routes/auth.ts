@@ -151,6 +151,8 @@ function pilotInvitations() {
   return parsePilotInvitations(process.env.PILOT_SIGNUP_INVITES ?? "", normalizeEmail);
 }
 
+const redeemedInvitationError = { code: "INVITATION_REDEEMED", error: "This pilot invitation has already been used. Ask the pilot organizer for a new code." };
+
 const signupAccountConflict = {
   accountAlreadyExists: true,
   error: "An account with this email already exists. Sign in or request a new verification email.",
@@ -257,6 +259,15 @@ router.post("/auth/signup", async (req, res): Promise<void> => {
 
     const existing = await db.select({ id: users.id }).from(users).where(eq(users.email, email));
     if (existing.length > 0) {
+      // A competing signup can commit before this request reaches the email check.
+      if (inviteHash) {
+        const [used] = await db.select({ codeHash: pilotInviteRedemptions.codeHash })
+          .from(pilotInviteRedemptions).where(eq(pilotInviteRedemptions.codeHash, inviteHash)).limit(1);
+        if (used) {
+          res.status(403).json(redeemedInvitationError);
+          return;
+        }
+      }
       res.status(409).json(signupAccountConflict);
       return;
     }
@@ -288,7 +299,7 @@ router.post("/auth/signup", async (req, res): Promise<void> => {
     });
 
     if (!user) {
-      res.status(403).json({ code: "INVITATION_REDEEMED", error: "This pilot invitation has already been used. Ask the pilot organizer for a new code." });
+      res.status(403).json(redeemedInvitationError);
       return;
     }
 

@@ -42,6 +42,9 @@ try {
   if (invited) {
     const rejected = responses.find(r => r.status === 403);
     assert.equal((await rejected.json()).code, "INVITATION_REDEEMED");
+    const replay = await signup(code);
+    assert.equal(replay.status, 403);
+    assert.equal((await replay.json()).code, "INVITATION_REDEEMED");
     const redeemed = await db.query("select count(*)::int as n from pilot_invite_redemptions where code_hash=$1", [createHash("sha256").update(code).digest("hex")]);
     assert.equal(redeemed.rows[0].n, 1);
   }
