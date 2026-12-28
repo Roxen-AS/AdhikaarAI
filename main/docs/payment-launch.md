@@ -4,7 +4,7 @@
 
 - Razorpay is the selected gateway for web checkout.
 - In the local web development preview, the wallet retains the operator-provided [manual Razorpay link](https://razorpay.me/@akashks12). Production web and native builds show that payments are unavailable. The preview does not reconcile payments or activate paid features.
-- Approved monthly INR prices for both roles: Free 0, Pro 499, Max 799, Ultra 999. Razorpay account credentials and plan IDs are still needed.
+- Approved monthly INR prices for both roles: Free 0, Pro 499, Max 799, Ultra 999. Verify the deployed test configuration against the merchant dashboard. Each CITIZEN and LAWYER tier (PRO, MAX, ULTRA) needs its own `RAZORPAY_<ROLE>_<TIER>_PLAN_ID` and matching `RAZORPAY_<ROLE>_<TIER>_AMOUNT_PAISE` (49900, 79900, 99900 respectively). Free requires no provider plan.
 - `POST /api/wallet/topup`, `/withdraw`, and `/pay-consultation` are intentionally unavailable. Plan upgrades must remain disabled until a verified checkout and webhook flow is shipped.
 - Lawyer plan tier does not affect directory ranking. Paid placement is not sold.
 
