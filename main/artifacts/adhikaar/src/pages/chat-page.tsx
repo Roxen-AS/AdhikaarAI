@@ -214,8 +214,14 @@ export default function ChatPage() {
 
   const [copiedId, setCopiedId] = useState<string | number | null>(null);
 
-  const handleCopy = (id: string | number, text: string) => {
-    navigator.clipboard.writeText(text);
+  const handleCopy = async (id: string | number, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      setCopiedId(null);
+      toast({ description: "Could not copy the answer. Allow clipboard access and try again.", variant: "destructive" });
+      return;
+    }
     setCopiedId(id);
     setTimeout(() => setCopiedId(null), 2000);
     toast({ description: "Legal text copied to clipboard." });
