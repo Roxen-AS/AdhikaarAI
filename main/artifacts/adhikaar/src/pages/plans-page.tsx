@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Capacitor } from "@capacitor/core";
 import { useLocation } from "wouter";
 import { ArrowLeft, Crown, Loader2, ShieldCheck } from "lucide-react";
@@ -39,6 +39,7 @@ export default function PlansPage() {
   });
   const data = plans.data;
   const [checkout, setCheckout] = useState<{ url: string; subscriptionId: string; expiresAt: number } | null>(null);
+  const checkoutGeneration = useRef(0);
   const sandbox = useMutation({
     mutationFn: async (plan: { tier: "pro" | "max" | "ultra"; amountPaise: number }) => {
       const response = await fetch("/api/plans/sandbox-checkout", {
@@ -54,10 +55,15 @@ export default function PlansPage() {
       }
       return { url: result.checkoutUrl as string, subscriptionId: result.subscriptionId as string, expiresAt };
     },
-    onMutate: () => setCheckout(null),
-    onSettled: async (result) => {
+    onMutate: () => {
+      setCheckout(null);
+      return ++checkoutGeneration.current;
+    },
+    onSettled: async (result, _error, _plan, generation) => {
       await plans.refetch({ cancelRefetch: true });
-      setCheckout(result ?? null);
+      if (generation === checkoutGeneration.current && !document.hidden) {
+        setCheckout(result ?? null);
+      }
     },
   });
   const sandboxPlans = Capacitor.isNativePlatform() ? [] : data?.sandboxPlans ?? [];
@@ -116,8 +122,10 @@ export default function PlansPage() {
   }, [expiresAt, verifiedUntil]);
   // After leaving the tab, require a new provider check before displaying a link.
   useEffect(() => {
-    if (!checkout) return;
-    const discardLink = () => setCheckout(null);
+    const discardLink = () => {
+      checkoutGeneration.current++;
+      setCheckout(null);
+    };
     const onVisibility = () => { if (document.hidden) discardLink(); };
     onVisibility();
     document.addEventListener("visibilitychange", onVisibility);
@@ -126,7 +134,7 @@ export default function PlansPage() {
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("pagehide", discardLink);
     };
-  }, [checkout]);
+  }, []);
 
   const canResume = sandboxCheckout?.linkAvailable === true && expiresAt > now && !sandboxCheckout.verifiedPeriodEnd;
   const checkoutUrl = canResume && checkout && checkout.subscriptionId === sandboxCheckout.subscriptionId
