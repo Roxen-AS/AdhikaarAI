@@ -41,6 +41,8 @@ services:
         value: "false"
       - key: PUBLIC_SIGNUP_ENABLED
         value: "false"
+      - key: PILOT_SIGNUP_INVITES
+        sync: false
       - key: VITE_LEGAL_OPERATOR_NAME
         sync: false
       - key: VITE_LEGAL_REGISTERED_ADDRESS
