@@ -169,6 +169,19 @@ function ThinkingIndicator() {
   );
 }
 
+function sourceWarning(message: Message) {
+  if (!message.sources?.length) return "This answer has no reviewed legal source. Check the current official text before relying on it.";
+  if (message.sources.some(source => source.reviewUnavailable)) {
+    return "A source review is no longer available. Check the current official text before relying on this answer.";
+  }
+  return "";
+}
+
+function exportAnswer(message: Message) {
+  const warning = sourceWarning(message);
+  return warning ? warning + "\n\n" + message.content : message.content;
+}
+
 export default function ChatPage() {
   const streamDemoResponse = async (demo: DemoAnswer) => {
     setIsStreaming(true);
@@ -962,6 +975,7 @@ export default function ChatPage() {
                       </div>
                     ) : (
                       <div className="prose prose-invert prose-sm md:prose-base max-w-none prose-headings:text-foreground prose-headings:font-semibold prose-h2:text-base prose-h2:border-b prose-h2:border-border/50 prose-h2:pb-2 prose-h2:mb-3 prose-h3:text-sm prose-h3:text-primary/90 prose-p:text-foreground/85 prose-p:leading-relaxed prose-li:text-foreground/85 prose-strong:text-foreground prose-strong:font-semibold prose-code:bg-black/40 prose-code:text-primary prose-code:px-1.5 prose-code:py-0.5 prose-code:rounded prose-code:text-xs prose-pre:bg-black/50 prose-pre:border prose-pre:border-border prose-hr:border-border/40 prose-blockquote:border-l-primary/60 prose-blockquote:text-muted-foreground">
+                        {sourceWarning(msg) && <p className="text-sm font-medium text-primary">{sourceWarning(msg)}</p>}
                         <ReactMarkdown remarkPlugins={[remarkGfm]} disallowedElements={["a", "img"]} unwrapDisallowed>
                           {msg.content}
                         </ReactMarkdown>
@@ -976,7 +990,7 @@ export default function ChatPage() {
                           variant="ghost"
                           size="sm"
                           className="h-7 px-2.5 text-xs gap-1.5 text-muted-foreground hover:text-foreground hover:bg-muted"
-                          onClick={() => handleCopy(msg.id, msg.content)}
+                          onClick={() => handleCopy(msg.id, exportAnswer(msg))}
                         >
                           {copiedId === msg.id ? (
                             <Check className="h-3.5 w-3.5 text-green-500" />
@@ -989,7 +1003,7 @@ export default function ChatPage() {
                           variant="ghost"
                           size="sm"
                           className="h-7 px-2.5 text-xs gap-1.5 text-muted-foreground hover:text-foreground hover:bg-muted"
-                          onClick={() => handlePrint(msg.content)}
+                          onClick={() => handlePrint(exportAnswer(msg))}
                         >
                           <Printer className="h-3.5 w-3.5" />
                           Print / Save Draft
@@ -1016,9 +1030,6 @@ export default function ChatPage() {
                       {msg.sources?.length ? (
                         <>
                           <p className="mb-1.5 text-xs font-semibold text-muted-foreground">{localDemoEnabled ? "Source references · local demo enabled" : "Official material retrieved"}</p>
-                          {msg.sources.some(source => source.reviewUnavailable) && (
-                            <p className="mb-2 text-xs text-muted-foreground">A source used in this answer is no longer eligible for retrieval. Check the current official text before relying on this answer.</p>
-                          )}
                           <ul className="space-y-1">
                             {msg.sources.map((source, index) => (
                               <li key={`${source.id}-${index}`} className="text-xs text-muted-foreground">
