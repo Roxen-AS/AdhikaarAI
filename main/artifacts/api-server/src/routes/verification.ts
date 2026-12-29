@@ -16,7 +16,10 @@ function unsafeEnrollment(barId: string, barCouncil: string): boolean {
     || /[\p{Cf}\p{Cc}]/u.test(barId + barCouncil);
 }
 
-function reviewerEnrollment<T extends { barId: string | null; barCouncil: string | null }>(row: T) {
+function reviewerEnrollment<T extends { name: string; barId: string | null; barCouncil: string | null }>(row: T) {
+  if (containsPrivateEnrollmentData(row.name)) {
+    return { ...row, name: "[Sensitive information removed]", barId: null, barCouncil: null, requiresCorrection: true };
+  }
   if (!unsafeEnrollment(row.barId ?? "", row.barCouncil ?? "")) return row;
   return { ...row, barId: null, barCouncil: null, requiresCorrection: true };
 }
@@ -262,7 +265,9 @@ router.post("/verification/lawyer/:userId/review", async (req, res): Promise<voi
 
       if (status === "verified") {
         if (!existing.barId?.trim() || !existing.barCouncil?.trim()) return { kind: "incomplete" as const };
-        if (unsafeEnrollment(existing.barId, existing.barCouncil)) {
+        const [applicant] = await tx.select({ name: users.name }).from(users)
+          .where(eq(users.id, lawyerUserId)).for("share");
+        if (!applicant || containsPrivateEnrollmentData(applicant.name) || unsafeEnrollment(existing.barId, existing.barCouncil)) {
           return { kind: "unsafe" as const };
         }
 

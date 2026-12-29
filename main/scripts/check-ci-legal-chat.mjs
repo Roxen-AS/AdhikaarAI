@@ -273,6 +273,16 @@ try {
     });
   };
   await approve();
+  const originalStaff = await db.query("select name from users where id=$1", [staff.id]);
+  try {
+    await db.query("update users set name=$1 where id=$2", ["OTP: 432123", staff.id]);
+    const reviewed = await json(sourcePath, 200, staff.cookie);
+    assert.equal(reviewed.history[0].reviewerName, "[Sensitive information removed]");
+    assert.equal(reviewed.history[0].reviewerUserId, staff.id);
+  } finally {
+    await db.query("update users set name=$1 where id=$2", [originalStaff.rows[0].name, staff.id]);
+  }
+
   const conversation = await json("/openai/conversations", 201, citizen.cookie, { title: "Synthetic", mode: "citizen", language: "en" });
   const path = "/openai/conversations/" + conversation.id + "/messages";
   const prompt = content => ({ content, mode: "citizen", language: "en" });

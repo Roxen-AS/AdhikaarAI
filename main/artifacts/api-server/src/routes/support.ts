@@ -1,4 +1,4 @@
-import { containsExplicitChatSecret } from "../lib/chat-privacy";
+import { containsExplicitChatSecret, containsPrivateEnrollmentData } from "../lib/chat-privacy";
 import { Router, type IRouter } from "express";
 import { and, asc, desc, eq, inArray, ne } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
@@ -242,6 +242,7 @@ router.get("/support/admin", async (req, res): Promise<void> => {
       .offset((page - 1) * pageSize);
     res.json({ requests: requests.slice(0, pageSize).map(({ description, ...row }) => ({
       ...row,
+      userName: containsPrivateEnrollmentData(row.userName) ? maskedContent : row.userName,
       subject: sensitiveTicket(row.subject, description) ? maskedContent : row.subject,
     })), hasNext: requests.length > pageSize && page < 10_000 });
   } catch (err) {
@@ -280,7 +281,13 @@ router.get("/support/admin/:id", async (req, res): Promise<void> => {
       createdAt: supportRequestEvents.createdAt,
     }).from(supportRequestEvents).where(eq(supportRequestEvents.requestId, requestId))
       .orderBy(desc(supportRequestEvents.createdAt));
-    res.json({ request: visibleTicket(request), events: events.map(visibleEvent) });
+    res.json({
+      request: {
+        ...visibleTicket(request),
+        userName: containsPrivateEnrollmentData(request.userName) ? maskedContent : request.userName,
+      },
+      events: events.map(visibleEvent),
+    });
   } catch (err) {
     req.log.error({ err, requestId, staffId }, "Support request detail lookup failed");
     res.status(500).json({ error: "The support request could not be loaded." });

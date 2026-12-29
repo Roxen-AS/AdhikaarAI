@@ -1,3 +1,4 @@
+import { containsPrivateEnrollmentData } from "../lib/chat-privacy";
 import { parsePilotInvitations } from "../lib/pilot-invitations";
 import { Router, type IRouter, type Request } from "express";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
@@ -221,6 +222,10 @@ router.post("/auth/signup", async (req, res): Promise<void> => {
   }
   if (name.length > 120 || /[\u0000-\u001f\u007f]/.test(name)) {
     res.status(400).json({ error: "Name must be 120 characters or fewer." });
+    return;
+  }
+  if (containsPrivateEnrollmentData(name)) {
+    res.status(400).json({ error: "Remove identity numbers and credentials from your name." });
     return;
   }
   if (!["citizen", "lawyer"].includes(role)) {

@@ -1,3 +1,4 @@
+import { containsPrivateEnrollmentData } from "../lib/chat-privacy";
 import { Router, type IRouter } from "express";
 import { and, asc, desc, eq, isNotNull, sql, getTableColumns } from "drizzle-orm";
 import { db, legalSourceChunks, legalSourceReviews, legalSources, lawyerProfiles, users } from "@workspace/db";
@@ -128,7 +129,11 @@ router.get("/legal-sources/:id", async (req, res): Promise<void> => {
       reviewDue: source.status === "active" && (!source.reviewerCurrent || legalSourceNeedsReview(source.reviewedAt)),
       reviewWindowDays: LEGAL_SOURCE_REVIEW_DAYS,
       qualifiedLawyer: reviewer.qualifiedLawyer,
-      history,
+      history: history.map(entry => ({
+        ...entry,
+        reviewerName: entry.reviewerName && containsPrivateEnrollmentData(entry.reviewerName)
+          ? "[Sensitive information removed]" : entry.reviewerName,
+      })),
     });
   } catch (err) {
     req.log.error({ err, sourceId }, "Legal source detail lookup failed");

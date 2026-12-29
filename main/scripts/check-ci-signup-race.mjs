@@ -17,11 +17,11 @@ try {
   const invited = process.argv[2] === "--invited";
   const email = invited ? process.env.CI_INVITE_EMAIL : "race-" + randomUUID() + "@example.invalid";
   assert.match(email ?? "", /^race-[a-f0-9-]{36}@example\.invalid$/);
-  const signup = (invitationCode, address = email) => fetch(base + "/auth/signup", {
+  const signup = (invitationCode, address = email, name = "Synthetic QA") => fetch(base + "/auth/signup", {
     method: "POST", redirect: "error", signal: AbortSignal.timeout(20000),
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      email: address, invitationCode, password: randomUUID(), role: "citizen", name: "Synthetic QA",
+      email: address, invitationCode, password: randomUUID(), role: "citizen", name,
       acceptedTerms: true, acknowledgedPrivacyNotice: true,
       termsVersion: v.terms, privacyNoticeVersion: v.privacyNotice,
     }),
@@ -37,6 +37,10 @@ try {
     console.log("A valid invitation for another email was rejected without creating an account.");
     assert.equal((await signup((code[0] === "x" ? "y" : "x").repeat(32))).status, 403);
   }
+  const unsafeName = await signup(code, email, "OTP: 432123");
+  assert.equal(unsafeName.status, 400);
+  assert.match((await unsafeName.json()).error, /Remove identity numbers/);
+  assert.equal((await db.query("select id from users where email=$1", [email])).rowCount, 0);
   const responses = await Promise.all([signup(code), signup(code)]);
   assert.deepEqual(responses.map(r => r.status).sort(), [201, invited ? 403 : 409]);
   if (invited) {

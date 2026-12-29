@@ -69,6 +69,19 @@ try {
     assert.equal(response.status, 200);
     return response.json();
   }));
+  await db.query("update users set name=$1 where id=$2", ["OTP: 432123", lawyers[0].id]);
+  const maskedQueue = await (await read("/verification/lawyers/pending", staff.cookie)).json();
+  const maskedApplicant = maskedQueue.find(row => row.userId === lawyers[0].id);
+  assert.equal(maskedApplicant.name, "[Sensitive information removed]");
+  assert.equal(maskedApplicant.requiresCorrection, true);
+  const blockedApproval = await request("/verification/lawyer/" + lawyers[0].id + "/review", {
+    status: "verified", expectedRevision: submissions[0].submittedAt, confirmedEnrollmentMatch: true,
+    evidenceType: "state_council_confirmation", evidenceReference: "Synthetic CI evidence",
+    note: "Synthetic decision",
+  }, staff.cookie);
+  assert.equal(blockedApproval.status, 409);
+  assert.match((await blockedApproval.json()).error, /corrected enrollment/);
+  await db.query("update users set name=$1 where id=$2", ["Synthetic CI user", lawyers[0].id]);
   const pendingQueue = await read("/verification/lawyers/pending", staff.cookie);
   assert.equal(pendingQueue.status, 200);
   assert.ok((await pendingQueue.json()).some(row => row.userId === lawyers[0].id && row.barId === enrollment && row.barCouncil === "Synthetic Council"));
@@ -160,10 +173,13 @@ try {
       ["Verification code", "432123 was rejected when signing in.", ticket.id]);
     await db.query("insert into support_request_events (request_id, to_status, public_message) values ($1, $2, $3)",
       [ticket.id, "open", "Please enter OTP: 432123"]);
+    await db.query("update users set name=$1 where id=$2", ["OTP: 432123", citizen.id]);
     const mine = await (await read("/support/mine", citizen.cookie)).json();
     const queue = await (await read("/support/admin", staff.cookie)).json();
     const detail = await (await read("/support/admin/" + ticket.id, staff.cookie)).json();
     const queued = queue.requests.find(row => row.id === ticket.id);
+    assert.equal(queued.userName, "[Sensitive information removed]");
+    assert.equal(detail.request.userName, "[Sensitive information removed]");
     assert.ok(!("description" in queued));
     for (const row of [queued, detail.request, mine.requests.find(row => row.id === ticket.id)]) {
       assert.equal(row.subject, "[Sensitive information removed]");
@@ -174,6 +190,7 @@ try {
     assert.doesNotMatch(JSON.stringify([mine, queue, detail]), /432123/);
     console.log("Legacy support privacy passed for user history, staff queue and staff detail.");
   } finally {
+    await db.query("update users set name=$1 where id=$2", ["Synthetic CI user", citizen.id]);
     await db.query("delete from support_requests where id = $1", [ticket.id]);
   }
   console.log("Support privacy passed for ticket subjects, descriptions, split codes and staff updates.");
