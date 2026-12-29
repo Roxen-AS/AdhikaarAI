@@ -1,3 +1,4 @@
+import { containsExplicitChatSecret } from "../lib/chat-privacy";
 import { Router, type IRouter } from "express";
 import { and, asc, desc, eq, inArray, ne } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
@@ -92,6 +93,10 @@ router.post("/support", async (req, res): Promise<void> => {
   if (typeof category !== "string" || !CATEGORIES.has(category)
     || !isPlainText(subject, 4, 120) || !isPlainText(description, 20, 4000)) {
     res.status(400).json({ error: "Choose a request type, use a 4–120 character subject, and describe the issue in 20–4,000 characters." });
+    return;
+  }
+  if (containsExplicitChatSecret(subject) || containsExplicitChatSecret(description) || containsExplicitChatSecret(subject + " " + description)) {
+    res.status(400).json({ error: "Remove passwords, verification codes, identity numbers and payment credentials before submitting your request." });
     return;
   }
   if (submissionId !== undefined && (typeof submissionId !== "string" || !UUID_PATTERN.test(submissionId))) {
@@ -267,6 +272,10 @@ router.post("/support/admin/:id/update", async (req, res): Promise<void> => {
   const { status, message, expectedUpdatedAt } = req.body ?? {};
   if (typeof status !== "string" || !STATUSES.has(status) || !isPlainText(message, 10, 2000)) {
     res.status(400).json({ error: "Choose a valid status and add a public update of 10–2,000 characters." });
+    return;
+  }
+  if (containsExplicitChatSecret(message)) {
+    res.status(400).json({ error: "Remove credentials and identity numbers from the public update before saving." });
     return;
   }
   if (typeof expectedUpdatedAt !== "string" || !Number.isFinite(Date.parse(expectedUpdatedAt))) {
