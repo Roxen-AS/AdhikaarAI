@@ -45,6 +45,25 @@ function isPlainText(value: unknown, min: number, max: number): value is string 
     && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value);
 }
 
+const maskedContent = "[Sensitive information removed]";
+
+function sensitiveTicket(subject: string, description: string) {
+  return containsExplicitChatSecret(subject) || containsExplicitChatSecret(description)
+    || containsExplicitChatSecret(subject + " " + description);
+}
+
+function visibleTicket<T extends { subject: string; description: string }>(ticket: T) {
+  return sensitiveTicket(ticket.subject, ticket.description)
+    ? { ...ticket, subject: maskedContent, description: maskedContent }
+    : ticket;
+}
+
+function visibleEvent<T extends { publicMessage: string | null }>(event: T) {
+  return event.publicMessage && containsExplicitChatSecret(event.publicMessage)
+    ? { ...event, publicMessage: maskedContent }
+    : event;
+}
+
 function canSubmitSupportRequest(): boolean {
   return process.env.NODE_ENV !== "production" || Boolean(supportInboxAddress() && isAuthEmailConfigured());
 }
@@ -79,7 +98,7 @@ router.get("/support/mine", async (req, res): Promise<void> => {
           .where(inArray(supportRequestEvents.requestId, requests.map((item) => item.id)))
           .orderBy(desc(supportRequestEvents.createdAt))
       : [];
-    res.json({ requests, events, submissionAvailable: canSubmitSupportRequest() });
+    res.json({ requests: requests.map(visibleTicket), events: events.map(visibleEvent), submissionAvailable: canSubmitSupportRequest() });
   } catch (err) {
     req.log.error({ err, userId }, "Support request lookup failed");
     res.status(500).json({ error: "Your support requests are unavailable." });
@@ -95,7 +114,7 @@ router.post("/support", async (req, res): Promise<void> => {
     res.status(400).json({ error: "Choose a request type, use a 4–120 character subject, and describe the issue in 20–4,000 characters." });
     return;
   }
-  if (containsExplicitChatSecret(subject) || containsExplicitChatSecret(description) || containsExplicitChatSecret(subject + " " + description)) {
+  if (sensitiveTicket(subject, description)) {
     res.status(400).json({ error: "Remove passwords, verification codes, identity numbers and payment credentials before submitting your request." });
     return;
   }
@@ -209,6 +228,7 @@ router.get("/support/admin", async (req, res): Promise<void> => {
       userEmail: users.email,
       category: supportRequests.category,
       subject: supportRequests.subject,
+      description: supportRequests.description,
       status: supportRequests.status,
       acknowledgedAt: supportRequests.acknowledgedAt,
       resolvedAt: supportRequests.resolvedAt,
@@ -220,7 +240,10 @@ router.get("/support/admin", async (req, res): Promise<void> => {
       .orderBy(view === "active" ? asc(supportRequests.createdAt) : desc(supportRequests.updatedAt), asc(supportRequests.id))
       .limit(pageSize + 1)
       .offset((page - 1) * pageSize);
-    res.json({ requests: requests.slice(0, pageSize), hasNext: requests.length > pageSize && page < 10_000 });
+    res.json({ requests: requests.slice(0, pageSize).map(({ description, ...row }) => ({
+      ...row,
+      subject: sensitiveTicket(row.subject, description) ? maskedContent : row.subject,
+    })), hasNext: requests.length > pageSize && page < 10_000 });
   } catch (err) {
     req.log.error({ err, staffId }, "Support staff queue lookup failed");
     res.status(500).json({ error: "The support queue is unavailable." });
@@ -257,7 +280,7 @@ router.get("/support/admin/:id", async (req, res): Promise<void> => {
       createdAt: supportRequestEvents.createdAt,
     }).from(supportRequestEvents).where(eq(supportRequestEvents.requestId, requestId))
       .orderBy(desc(supportRequestEvents.createdAt));
-    res.json({ request, events });
+    res.json({ request: visibleTicket(request), events: events.map(visibleEvent) });
   } catch (err) {
     req.log.error({ err, requestId, staffId }, "Support request detail lookup failed");
     res.status(500).json({ error: "The support request could not be loaded." });

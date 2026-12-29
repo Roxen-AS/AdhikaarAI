@@ -155,6 +155,24 @@ try {
     assert.doesNotMatch(updateError, /432123/);
     assert.equal((await db.query("select id from support_request_events where request_id = $1", [ticket.id])).rowCount, 0);
     assert.equal((await db.query("select status from support_requests where id = $1", [ticket.id])).rows[0].status, "open");
+    // Seed historical content directly because new submissions reject these codes.
+    await db.query("update support_requests set subject=$1, description=$2 where id=$3",
+      ["Verification code", "432123 was rejected when signing in.", ticket.id]);
+    await db.query("insert into support_request_events (request_id, to_status, public_message) values ($1, $2, $3)",
+      [ticket.id, "open", "Please enter OTP: 432123"]);
+    const mine = await (await read("/support/mine", citizen.cookie)).json();
+    const queue = await (await read("/support/admin", staff.cookie)).json();
+    const detail = await (await read("/support/admin/" + ticket.id, staff.cookie)).json();
+    const queued = queue.requests.find(row => row.id === ticket.id);
+    assert.ok(!("description" in queued));
+    for (const row of [queued, detail.request, mine.requests.find(row => row.id === ticket.id)]) {
+      assert.equal(row.subject, "[Sensitive information removed]");
+      if ("description" in row) assert.equal(row.description, "[Sensitive information removed]");
+    }
+    assert.equal(mine.events.find(event => event.requestId === ticket.id).publicMessage, "[Sensitive information removed]");
+    assert.equal(detail.events[0].publicMessage, "[Sensitive information removed]");
+    assert.doesNotMatch(JSON.stringify([mine, queue, detail]), /432123/);
+    console.log("Legacy support privacy passed for user history, staff queue and staff detail.");
   } finally {
     await db.query("delete from support_requests where id = $1", [ticket.id]);
   }
