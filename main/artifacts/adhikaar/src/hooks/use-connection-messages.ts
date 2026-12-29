@@ -31,6 +31,8 @@ async function fetchMessagePage(connectionId: number, before?: number, signal?: 
 const messageKey = (userId: number | undefined, connectionId: number | undefined) =>
   ["connection-messages", userId, connectionId] as const;
 
+class SensitiveMessageError extends Error {}
+
 export function useConnectionMessages(
   userId: number | undefined,
   connectionId: number | undefined,
@@ -85,7 +87,13 @@ export function useConnectionMessages(
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ content }),
       });
-      if (!response.ok) throw new Error("Message could not be sent.");
+      if (!response.ok) {
+        const failure = response.status === 400 ? await response.json().catch(() => null) : null;
+        if (failure?.code === "SENSITIVE_CONTENT") {
+          throw new SensitiveMessageError("Remove passwords, codes and identity numbers from your draft before sending.");
+        }
+        throw new Error("Message could not be sent. Your draft is still available.");
+      }
       return response.json();
     },
     onSuccess: async (message, { id, content }) => {
@@ -93,7 +101,7 @@ export function useConnectionMessages(
       if (message.filtered) toast({ title: "Message filtered", description: "Contact information was removed per platform policy." });
       await queryClient.invalidateQueries({ queryKey: messageKey(userId, id), exact: true });
     },
-    onError: () => toast({ title: "Message could not be sent. Your draft is still available.", variant: "destructive" }),
+    onError: (error) => toast({ title: error instanceof SensitiveMessageError ? error.message : "Message could not be sent. Your draft is still available.", variant: "destructive" }),
   });
   const msgInput = connectionId === undefined ? "" : drafts[connectionId] ?? "";
   const viewportRef = useRef<HTMLDivElement>(null);

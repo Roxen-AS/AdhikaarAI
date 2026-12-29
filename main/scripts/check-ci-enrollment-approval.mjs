@@ -175,6 +175,10 @@ try {
   assert.equal(updated.bio, "Civil practice since 2010");
   assert.equal(updated.verified, true);
   if (process.env.LAWYER_DIRECTORY_ENABLED === "true") {
+    const blockedNote = await request("/connections", { lawyerId: lawyer.id, note: "OTP: 432123" }, citizen.cookie);
+    assert.equal(blockedNote.status, 400);
+    assert.equal((await blockedNote.json()).code, "SENSITIVE_CONTENT");
+    assert.equal((await db.query("select id from connections where citizen_id = $1", [citizen.id])).rowCount, 0);
     const before = await read("/lawyers/" + lawyer.id, citizen.cookie);
     assert.equal(before.status, 200);
     assert.equal((await before.json()).bio, "Civil practice since 2010");
@@ -216,6 +220,11 @@ try {
   const thread = "/connections/" + active.id + "/messages";
   const send = cookie => request(thread, { content: "Synthetic question" }, cookie);
   assert.equal((await decide(active.id)).status, 200);
+  for (const cookie of [citizen.cookie, lawyer.cookie]) {
+    const blockedMessage = await request(thread, { content: "OTP: 432123" }, cookie);
+    assert.equal(blockedMessage.status, 400);
+    assert.equal((await blockedMessage.json()).code, "SENSITIVE_CONTENT");
+  }
   assert.equal((await send(citizen.cookie)).status, 201);
   assert.equal((await (await read("/connections", lawyer.cookie)).json()).length, 2);
   const revoked = await request("/verification/lawyer/" + lawyer.id + "/review", {

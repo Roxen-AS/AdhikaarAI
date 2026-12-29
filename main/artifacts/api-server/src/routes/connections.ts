@@ -1,6 +1,7 @@
 import { Router, type IRouter } from "express";
 import { eq, and, or, asc, desc, getTableColumns, sql } from "drizzle-orm";
 import { db, connections, platformMessages, users, lawyerProfiles, callSessions } from "@workspace/db";
+import { containsExplicitChatSecret } from "../lib/chat-privacy";
 import { enforceRateLimits } from "./rate-limit";
 import { isLawyerDirectoryEnabled, sendLawyerDirectoryUnavailable } from "../lib/lawyer-directory-gate";
 
@@ -58,6 +59,10 @@ router.post("/connections", async (req, res): Promise<void> => {
   const noteText = typeof rawNote === "string" ? rawNote.trim() : "";
   if (noteText.length > 1000) {
     res.status(400).json({ error: "Connection note must be 1,000 characters or fewer." });
+    return;
+  }
+  if (containsExplicitChatSecret(noteText)) {
+    res.status(400).json({ code: "SENSITIVE_CONTENT", error: "Remove credentials and identity numbers from the connection note." });
     return;
   }
   const { content: note, flagged } = filterMessage(noteText);
@@ -241,6 +246,10 @@ router.post("/connections/:id/messages", async (req, res): Promise<void> => {
     if (typeof rawValue !== "string") { res.status(400).json({ error: "Message must be text." }); return; }
     const raw = rawValue.trim();
     if (!raw) { res.status(400).json({ error: "Message cannot be empty" }); return; }
+    if (containsExplicitChatSecret(raw)) {
+      res.status(400).json({ code: "SENSITIVE_CONTENT", error: "Remove credentials and identity numbers before sending this message." });
+      return;
+    }
     if (raw.length > 5000) { res.status(400).json({ error: "Message must be 5,000 characters or fewer." }); return; }
 
     const clientIp = req.ip ?? req.socket?.remoteAddress ?? "unknown";
