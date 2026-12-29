@@ -127,6 +127,38 @@ try {
   assert.equal((await corrected.json()).status, "pending");
   console.log("Legacy private numbers block approval, allow a correction request and accept resubmission.");
   const citizen = await account("citizen");
+  // Exercise both support write paths with authenticated fixtures before any mail is sent.
+  for (const [subject, description] of [
+    ["OTP: 432123", "I need help signing into this account."],
+    ["Account access", "My verification code is 432123"],
+    ["Verification code", "432123 was rejected when signing in."],
+  ]) {
+    const rejected = await request("/support", { category: "account", subject, description }, citizen.cookie);
+    assert.equal(rejected.status, 400);
+    const rejection = await rejected.text();
+    assert.match(rejection, /Remove passwords/);
+    assert.doesNotMatch(rejection, /432123/);
+  }
+  const tickets = await db.query("select id from support_requests where user_id = $1", [citizen.id]);
+  assert.equal(tickets.rowCount, 0);
+  const { rows: [ticket] } = await db.query(
+    "insert into support_requests (user_id, category, subject, description) values ($1, 'account', 'Login issue', 'I cannot sign into my account.') returning id, updated_at",
+    [citizen.id],
+  );
+  try {
+    const update = await request("/support/admin/" + ticket.id + "/update", {
+      status: "resolved", message: "Please enter OTP: 432123", expectedUpdatedAt: ticket.updated_at.toISOString(),
+    }, staff.cookie);
+    assert.equal(update.status, 400);
+    const updateError = await update.text();
+    assert.match(updateError, /Remove credentials/);
+    assert.doesNotMatch(updateError, /432123/);
+    assert.equal((await db.query("select id from support_request_events where request_id = $1", [ticket.id])).rowCount, 0);
+    assert.equal((await db.query("select status from support_requests where id = $1", [ticket.id])).rows[0].status, "open");
+  } finally {
+    await db.query("delete from support_requests where id = $1", [ticket.id]);
+  }
+  console.log("Support privacy passed for ticket subjects, descriptions, split codes and staff updates.");
   const privateProfile = await (await read("/lawyer/profile", lawyer.cookie)).json();
   assert.ok(privateProfile.barId && privateProfile.barCouncil);
   const savePublic = body => request("/lawyer/profile", body, lawyer.cookie, "PUT");
