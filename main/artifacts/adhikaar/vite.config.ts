@@ -1,4 +1,6 @@
 import { defineConfig } from "vite";
+import { invalidPublicContacts } from "../../lib/api-zod/src/contact-email";
+import { LEGAL_DOCUMENTS_PUBLISHED } from "../../lib/api-zod/src/legal-acceptance";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import path from "path";
@@ -16,6 +18,15 @@ const basePath = process.env.BASE_PATH ?? "/";
 export default defineConfig({
   base: basePath,
   plugins: [
+    {
+      name: "published-legal-contacts",
+      apply: "build",
+      configResolved(config) {
+        if (!LEGAL_DOCUMENTS_PUBLISHED) return;
+        const missing = invalidPublicContacts(config.env);
+        if (missing.length) throw new Error("Missing or invalid public contacts: " + missing.join(", "));
+      },
+    },
     {
       name: "web-release-revision",
       apply: "build",

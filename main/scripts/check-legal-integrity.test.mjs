@@ -1,7 +1,7 @@
 import { nativeApiOrigin } from "../artifacts/adhikaar/src/lib/native-api-origin.ts";
 import { explicitStatuteSections } from "../artifacts/api-server/src/lib/statute-sections.ts";
 import { parsePilotInvitations } from "../artifacts/api-server/src/lib/pilot-invitations.ts";
-import { isPublicContactPhone, contactEmailLink, isProductionContactAddress } from "../lib/api-zod/src/contact-email.ts";
+import { invalidPublicContacts, isPublicContactPhone, contactEmailLink, isProductionContactAddress } from "../lib/api-zod/src/contact-email.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { reviewedModelBaseUrl } from "../artifacts/api-server/src/lib/ai-provider-url.ts";
@@ -143,4 +143,26 @@ test("native clients and packaging accept the same HTTPS service origins", () =>
     "https://app.in?", "https://app.in#", "https://app.in/path", "https://-bad.in"]) {
     assert.equal(nativeApiOrigin(value), null, value);
   }
+});
+
+test("Published signup and client builds require all public contact fields", () => {
+  const contacts = {
+    VITE_LEGAL_OPERATOR_NAME: "Synthetic QA",
+    VITE_LEGAL_REGISTERED_ADDRESS: "Synthetic office",
+    VITE_LEGAL_SUPPORT_EMAIL: "support@adhikaar.in",
+    VITE_LEGAL_SUPPORT_PHONE: "+91 90000 10001",
+    VITE_LEGAL_GRIEVANCE_OFFICER: "Synthetic reviewer",
+    VITE_LEGAL_GRIEVANCE_EMAIL: "officer@adhikaar.in",
+    VITE_LEGAL_GRIEVANCE_PHONE: "+91 90000 10002",
+    VITE_LEGAL_PRIVACY_EMAIL: "privacy@adhikaar.in",
+  };
+  assert.deepEqual(invalidPublicContacts(contacts), []);
+  for (const field of Object.keys(contacts)) {
+    for (const value of [undefined, "  ", "[To be added]", "To be published"]) {
+      assert.deepEqual(invalidPublicContacts({ ...contacts, [field]: value }), [field]);
+    }
+  }
+  assert.deepEqual(invalidPublicContacts({
+    ...contacts, VITE_LEGAL_SUPPORT_PHONE: "0000000000", VITE_LEGAL_PRIVACY_EMAIL: "privacy@adhikaar.example",
+  }), ["VITE_LEGAL_SUPPORT_PHONE", "VITE_LEGAL_PRIVACY_EMAIL"]);
 });

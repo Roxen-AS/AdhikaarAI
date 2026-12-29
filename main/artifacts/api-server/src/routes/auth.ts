@@ -5,8 +5,8 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import bcrypt from "bcryptjs";
 import { and, eq, gt, isNull, lt, ne, sql } from "drizzle-orm";
 import { db, users, wallets, lawyerProfiles, walletTransactions, conversations, sessions, authActionTokens, pilotInviteRedemptions, userLegalAcceptances, razorpayCheckoutAttempts, razorpaySubscriptions } from "@workspace/db";
-import { isPublicContactPhone, LEGAL_DOCUMENTS_PUBLISHED, LEGAL_DOCUMENT_VERSIONS } from "@workspace/api-zod";
-import { authActionUrl, isAuthEmailConfigured, isProductionContactAddress, sendAuthEmail, supportInboxAddress } from "../lib/auth-email";
+import { invalidPublicContacts, LEGAL_DOCUMENTS_PUBLISHED, LEGAL_DOCUMENT_VERSIONS } from "@workspace/api-zod";
+import { authActionUrl, isAuthEmailConfigured, sendAuthEmail, supportInboxAddress } from "../lib/auth-email";
 import { ObjectStorageService } from "../lib/objectStorage";
 import { enforceRateLimits } from "./rate-limit";
 
@@ -171,19 +171,7 @@ function getSignupPauseReason(): string | null {
   if (!LEGAL_DOCUMENTS_PUBLISHED || process.env.LEGAL_DOCUMENTS_FINALIZED !== "true") {
     return "Account creation is paused until the operator has finalized the Terms and Privacy Notice.";
   }
-  const publicContactFields = [
-    "VITE_LEGAL_OPERATOR_NAME", "VITE_LEGAL_REGISTERED_ADDRESS",
-    "VITE_LEGAL_SUPPORT_EMAIL", "VITE_LEGAL_SUPPORT_PHONE",
-    "VITE_LEGAL_GRIEVANCE_OFFICER", "VITE_LEGAL_GRIEVANCE_EMAIL",
-    "VITE_LEGAL_GRIEVANCE_PHONE", "VITE_LEGAL_PRIVACY_EMAIL",
-  ];
-  if (publicContactFields.some((field) => {
-    const value = process.env[field]?.trim();
-    if (!value || /^\[.*\]$/.test(value)) return true;
-    if (field.endsWith("_PHONE")) return !isPublicContactPhone(value);
-    if (!field.endsWith("_EMAIL")) return false;
-    return !normalizeEmail(value) || !isProductionContactAddress(value);
-  })) {
+  if (invalidPublicContacts(process.env).length) {
     return "Account creation is paused until the operator has configured the public contact details.";
   }
   if (!isAuthEmailConfigured()) return "Account creation is paused until email verification is configured.";

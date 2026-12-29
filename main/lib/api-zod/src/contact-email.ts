@@ -20,3 +20,20 @@ export function isPublicContactPhone(value: string): boolean {
   const digits = value.replace(/\D/g, "");
   return digits.length >= 8 && digits.length <= 15 && !/^(\d)\1+$/.test(digits);
 }
+
+const publicContactFields = [
+  "VITE_LEGAL_OPERATOR_NAME", "VITE_LEGAL_REGISTERED_ADDRESS",
+  "VITE_LEGAL_SUPPORT_EMAIL", "VITE_LEGAL_SUPPORT_PHONE",
+  "VITE_LEGAL_GRIEVANCE_OFFICER", "VITE_LEGAL_GRIEVANCE_EMAIL",
+  "VITE_LEGAL_GRIEVANCE_PHONE", "VITE_LEGAL_PRIVACY_EMAIL",
+] as const;
+
+export function invalidPublicContacts(env: Record<string, string | undefined>) {
+  return publicContactFields.filter(field => {
+    const value = env[field]?.trim();
+    if (!value || /^\[.*\]$/.test(value) || /^to be published$/i.test(value)) return true;
+    if (field.endsWith("_PHONE")) return !isPublicContactPhone(value);
+    if (field.endsWith("_EMAIL")) return !isProductionContactAddress(value);
+    return false;
+  });
+}
