@@ -37,3 +37,15 @@ export function invalidPublicContacts(env: Record<string, string | undefined>) {
     return false;
   });
 }
+
+// Only the eight public fields above belong in the reviewed release snapshot.
+// Never copy the rest of the service environment into source control.
+export const approvedPublicContacts: Readonly<Partial<Record<typeof publicContactFields[number], string>>> = {};
+
+export function unapprovedPublicContacts(
+  env: Record<string, string | undefined>,
+  approved = approvedPublicContacts,
+) {
+  const invalid = new Set(invalidPublicContacts(env));
+  return publicContactFields.filter(field => invalid.has(field) || env[field]?.trim() !== approved[field]);
+}

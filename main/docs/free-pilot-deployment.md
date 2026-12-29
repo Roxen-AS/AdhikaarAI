@@ -55,7 +55,7 @@ For delivery verification, use a disposable mailbox you control. Confirm that a 
 
 ## Public operator and contact details
 
-Set the public legal contact fields at build time for both web and native bundles. Use `VITE_LEGAL_OPERATOR_NAME`, `VITE_LEGAL_REGISTERED_ADDRESS`, `VITE_LEGAL_SUPPORT_EMAIL`, `VITE_LEGAL_SUPPORT_PHONE`, `VITE_LEGAL_GRIEVANCE_OFFICER`, `VITE_LEGAL_GRIEVANCE_EMAIL`, `VITE_LEGAL_GRIEVANCE_PHONE`, and `VITE_LEGAL_PRIVACY_EMAIL`. These values are visible in the built app. Rebuild after changing them and confirm the published pages display the intended details before enabling signup.
+After approval, record only the eight public contact values in `approvedPublicContacts` in `lib/api-zod/src/contact-email.ts` and bump both document versions. Keep private keys and inbox credentials out of this public record. A published build rejects different contact values and production signup checks them again at runtime. Set the public legal contact fields at build time for both web and native bundles. Use `VITE_LEGAL_OPERATOR_NAME`, `VITE_LEGAL_REGISTERED_ADDRESS`, `VITE_LEGAL_SUPPORT_EMAIL`, `VITE_LEGAL_SUPPORT_PHONE`, `VITE_LEGAL_GRIEVANCE_OFFICER`, `VITE_LEGAL_GRIEVANCE_EMAIL`, `VITE_LEGAL_GRIEVANCE_PHONE`, and `VITE_LEGAL_PRIVACY_EMAIL`. These values are visible in the built app. Rebuild after changing them and confirm the published pages display the intended details before enabling signup.
 
 ## Optional AI fallback
 

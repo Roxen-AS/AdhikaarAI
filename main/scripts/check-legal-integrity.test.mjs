@@ -1,7 +1,7 @@
 import { nativeApiOrigin } from "../artifacts/adhikaar/src/lib/native-api-origin.ts";
 import { explicitStatuteSections } from "../artifacts/api-server/src/lib/statute-sections.ts";
 import { parsePilotInvitations } from "../artifacts/api-server/src/lib/pilot-invitations.ts";
-import { invalidPublicContacts, isPublicContactPhone, contactEmailLink, isProductionContactAddress } from "../lib/api-zod/src/contact-email.ts";
+import { unapprovedPublicContacts, invalidPublicContacts, isPublicContactPhone, contactEmailLink, isProductionContactAddress } from "../lib/api-zod/src/contact-email.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { reviewedModelBaseUrl } from "../artifacts/api-server/src/lib/ai-provider-url.ts";
@@ -157,6 +157,10 @@ test("Published signup and client builds require all public contact fields", () 
     VITE_LEGAL_PRIVACY_EMAIL: "privacy@adhikaar.in",
   };
   assert.deepEqual(invalidPublicContacts(contacts), []);
+  assert.deepEqual(unapprovedPublicContacts(contacts, {}), Object.keys(contacts));
+  assert.deepEqual(unapprovedPublicContacts(contacts, contacts), []);
+  assert.deepEqual(unapprovedPublicContacts({ ...contacts, VITE_LEGAL_OPERATOR_NAME: " Synthetic QA " }, contacts), []);
+  assert.deepEqual(unapprovedPublicContacts({ ...contacts, VITE_LEGAL_PRIVACY_EMAIL: "other@adhikaar.in" }, contacts), ["VITE_LEGAL_PRIVACY_EMAIL"]);
   for (const field of Object.keys(contacts)) {
     for (const value of [undefined, "  ", "[To be added]", "To be published"]) {
       assert.deepEqual(invalidPublicContacts({ ...contacts, [field]: value }), [field]);

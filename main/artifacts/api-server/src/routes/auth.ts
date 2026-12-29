@@ -5,7 +5,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import bcrypt from "bcryptjs";
 import { and, eq, gt, isNull, lt, ne, sql } from "drizzle-orm";
 import { db, users, wallets, lawyerProfiles, walletTransactions, conversations, sessions, authActionTokens, pilotInviteRedemptions, userLegalAcceptances, razorpayCheckoutAttempts, razorpaySubscriptions } from "@workspace/db";
-import { invalidPublicContacts, LEGAL_DOCUMENTS_PUBLISHED, LEGAL_DOCUMENT_VERSIONS } from "@workspace/api-zod";
+import { unapprovedPublicContacts, LEGAL_DOCUMENTS_PUBLISHED, LEGAL_DOCUMENT_VERSIONS } from "@workspace/api-zod";
 import { authActionUrl, isAuthEmailConfigured, sendAuthEmail, supportInboxAddress } from "../lib/auth-email";
 import { ObjectStorageService } from "../lib/objectStorage";
 import { enforceRateLimits } from "./rate-limit";
@@ -171,7 +171,7 @@ function getSignupPauseReason(): string | null {
   if (!LEGAL_DOCUMENTS_PUBLISHED || process.env.LEGAL_DOCUMENTS_FINALIZED !== "true") {
     return "Account creation is paused until the operator has finalized the Terms and Privacy Notice.";
   }
-  if (invalidPublicContacts(process.env).length) {
+  if (unapprovedPublicContacts(process.env).length) {
     return "Account creation is paused until the operator has configured the public contact details.";
   }
   if (!isAuthEmailConfigured()) return "Account creation is paused until email verification is configured.";
