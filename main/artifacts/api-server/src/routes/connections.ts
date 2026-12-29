@@ -1,7 +1,7 @@
 import { Router, type IRouter } from "express";
 import { eq, and, or, asc, desc, getTableColumns, sql } from "drizzle-orm";
 import { db, connections, platformMessages, users, lawyerProfiles, callSessions } from "@workspace/db";
-import { containsExplicitChatSecret } from "../lib/chat-privacy";
+import { containsExplicitChatSecret, containsPrivateEnrollmentData } from "../lib/chat-privacy";
 import { enforceRateLimits } from "./rate-limit";
 import { isLawyerDirectoryEnabled, sendLawyerDirectoryUnavailable } from "../lib/lawyer-directory-gate";
 
@@ -39,6 +39,19 @@ function filterMessage(text: string): { content: string; flagged: boolean } {
     }
   }
   return { content, flagged };
+}
+
+// Older rows may predate the write checks. Preserve message IDs and pagination.
+function visibleMessage(message: typeof platformMessages.$inferSelect) {
+  return containsExplicitChatSecret(message.content)
+    ? { ...message, content: "[Sensitive information removed]", flagged: true }
+    : message;
+}
+
+function visibleConnection(connection: typeof connections.$inferSelect) {
+  return connection.note && containsExplicitChatSecret(connection.note)
+    ? { ...connection, note: "[Sensitive information removed]" }
+    : connection;
 }
 
 router.post("/connections", async (req, res): Promise<void> => {
@@ -122,7 +135,11 @@ router.get("/connections", async (req, res): Promise<void> => {
       ))
       .orderBy(desc(connections.createdAt), desc(connections.id));
     res.json(rows.map(({ lawyerProfile, ...connection }) => ({
-      ...connection,
+      ...visibleConnection(connection),
+      otherUser: {
+        ...connection.otherUser,
+        name: containsPrivateEnrollmentData(connection.otherUser.name) ? (isCitizen ? "Advocate" : "Citizen") : connection.otherUser.name,
+      },
       messagingPaused: isCitizen && (!lawyerProfile?.verified || lawyerProfile.status !== "verified"),
       lawyerProfile: lawyerProfile?.verified && lawyerProfile.status === "verified" ? {
         profilePicUrl: lawyerProfile.profilePicUrl,
@@ -167,7 +184,7 @@ router.put("/connections/:id", async (req, res): Promise<void> => {
       res.status(409).json({ error: "This connection request has already been answered." });
       return;
     }
-    res.json(updated);
+    res.json(visibleConnection(updated));
   } catch (err) {
     req.log.error({ err });
     res.status(500).json({ error: "Internal server error" });
@@ -213,14 +230,14 @@ router.get("/connections/:id/messages", async (req, res): Promise<void> => {
         )`,
       )).orderBy(desc(platformMessages.createdAt), desc(platformMessages.id)).limit(size + 1);
       const messages = newestFirst.slice(0, size).reverse();
-      res.json({ messages, before: newestFirst.length > size ? messages[0].id : null });
+      res.json({ messages: messages.map(visibleMessage), before: newestFirst.length > size ? messages[0].id : null });
       return;
     }
 
     const msgs = await db.select().from(platformMessages)
       .where(eq(platformMessages.connectionId, connId))
       .orderBy(asc(platformMessages.createdAt), asc(platformMessages.id));
-    res.json(msgs);
+    res.json(msgs.map(visibleMessage));
   } catch (err) {
     req.log.error({ err });
     res.status(500).json({ error: "Internal server error" });

@@ -219,7 +219,12 @@ try {
   const decide = id => request("/connections/" + id, { status: "connected" }, lawyer.cookie, "PUT");
   const thread = "/connections/" + active.id + "/messages";
   const send = cookie => request(thread, { content: "Synthetic question" }, cookie);
-  assert.equal((await decide(active.id)).status, 200);
+  await db.query("update connections set note = $1 where id = $2", ["OTP: 432123", active.id]);
+  const decision = await decide(active.id);
+  assert.equal(decision.status, 200);
+  assert.equal((await decision.json()).note, "[Sensitive information removed]");
+  const listed = await (await read("/connections", lawyer.cookie)).json();
+  assert.equal(listed.find(row => row.id === active.id).note, "[Sensitive information removed]");
   for (const cookie of [citizen.cookie, lawyer.cookie]) {
     const blockedMessage = await request(thread, { content: "OTP: 432123" }, cookie);
     assert.equal(blockedMessage.status, 400);
@@ -227,6 +232,21 @@ try {
   }
   assert.equal((await send(citizen.cookie)).status, 201);
   assert.equal((await (await read("/connections", lawyer.cookie)).json()).length, 2);
+  const { rows: [legacyMessage] } = await db.query(
+    "insert into platform_messages(connection_id,sender_id,content) values ($1,$2,$3) returning id",
+    [active.id, lawyer.id, "OTP: 432123"],
+  );
+  for (const cookie of [citizen.cookie, lawyer.cookie]) {
+    for (const suffix of ["", "?page=latest"]) {
+      const result = await (await read(thread + suffix, cookie)).json();
+      const rows = suffix ? result.messages : result;
+      const masked = rows.find(row => row.id === legacyMessage.id);
+      assert.equal(masked.content, "[Sensitive information removed]");
+      assert.equal(masked.flagged, true);
+      assert.doesNotMatch(JSON.stringify(rows), /432123/);
+    }
+  }
+  console.log("Legacy connection notes and both history formats mask credentials for participants.");
   const revoked = await request("/verification/lawyer/" + lawyer.id + "/review", {
     status: "revoked", expectedRevision: profile.verification_reviewed_at.toISOString(),
     evidenceType: "state_council_confirmation", evidenceReference: "Synthetic CI evidence",
@@ -247,8 +267,9 @@ try {
   assert.equal(records[0].messagingPaused, true);
   assert.equal(records[0].lawyerProfile, null);
   const history = await (await read(thread, citizen.cookie)).json();
-  assert.equal(history.length, 1);
-  assert.equal(history[0].content, "Synthetic question");
+  assert.equal(history.length, 2);
+  assert.equal(history.find(row => row.id === legacyMessage.id).content, "[Sensitive information removed]");
+  assert.ok(history.some(row => row.content === "Synthetic question"));
   console.log("Revocation blocks existing lawyer sessions and new messages while preserving citizen history.");
 } finally {
   await db.end();
