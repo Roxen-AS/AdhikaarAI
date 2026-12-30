@@ -208,8 +208,14 @@ try {
     const payload = { token, password: randomUUID() };
     const other = page === "verify-email" ? "/auth/password-reset" : "/auth/email/verify";
     await json(other, 400, null, payload);
-    const results = await Promise.all([request(redeem, null, payload), request(redeem, null, payload)]);
+    const cookie = page === "reset-password" ? recovery.cookie : null;
+    const results = await Promise.all([request(redeem, cookie, payload), request(redeem, cookie, payload)]);
     assert.deepEqual(results.map(response => response.status).sort(), [200, 400]);
+    if (page === "reset-password") {
+      const success = results.find(response => response.status === 200);
+      assert.equal((await success.clone().json()).sessionRevoked, true);
+      assert.match(success.headers.get("set-cookie") ?? "", /connect\.sid=;/);
+    }
     for (const response of results) await response.body?.cancel();
     await json(redeem, 400, null, payload);
     const purpose = page === "verify-email" ? "verify_email" : "password_reset";
@@ -217,6 +223,18 @@ try {
     await json(redeem, 400, null, payload);
   }
   await json("/auth/me", 401, recovery.cookie);
+  const otherReset = once(api, "message", { signal: AbortSignal.timeout(8000) });
+  await json("/auth/password-reset/request", 202, citizen.cookie, { email: recipient.email });
+  const [{ link: otherLink }] = await otherReset;
+  api.send("release");
+  const unrelated = await request("/auth/password-reset", citizen.cookie, {
+    token: new URL(otherLink).hash.slice(1), password: randomUUID(),
+  });
+  assert.equal(unrelated.status, 200);
+  assert.equal((await unrelated.json()).sessionRevoked, false);
+  assert.doesNotMatch(unrelated.headers.get("set-cookie") ?? "", /connect\.sid=;/);
+  assert.equal((await json("/auth/me", 200, citizen.cookie)).id, citizen.id);
+  console.log("Password reset clears the matching browser session and preserves an unrelated account.");
   console.log("Account email checks passed: stalled provider, generic responses, purpose binding, concurrent redemption, expiry and revoked sessions.");
   const disabledCheckout = await json("/plans/me", 200, staff.cookie);
   assert.deepEqual(disabledCheckout.sandboxPlans, []);

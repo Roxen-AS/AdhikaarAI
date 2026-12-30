@@ -15,6 +15,7 @@ const cases = [1, 2].map(id => ({
 let releaseHistory;
 let releaseDeletion;
 let writes = 0;
+let resetSession = false;
 function fixture(req, res) {
   const path = req.url.split("?")[0];
   const reply = body => {
@@ -29,6 +30,14 @@ function fixture(req, res) {
       res.writeHead(204).end();
     };
     return;
+  }
+  if (path === "/auth/password-reset" && req.method === "POST") {
+    resetSession = true;
+    return reply({ reset: true, sessionRevoked: true });
+  }
+  if (path === "/auth/me" && resetSession) {
+    res.writeHead(401, { "Content-Type": "application/json" });
+    return res.end("{}");
   }
   if (req.method !== "GET") {
     writes++;
@@ -167,6 +176,23 @@ try {
   assert.equal(await run(history(1)), false);
   assert.equal(writes, 0);
   console.log("Chat draft isolation passed across delayed history, case selection, new consultations and delayed deletion.");
+
+  await send("Page.navigate", { url: "http://127.0.0.1:5277/reset-password#" + "x".repeat(43) });
+  await until(() => run("!!document.getElementById('new-password') && !location.hash"), "reset form");
+  await run(`(() => {
+    for (const id of ["new-password", "confirm-password"]) {
+      const field = document.getElementById(id);
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(field, "Synthetic-pass-123");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+  })()`);
+  await run("document.querySelector('form').requestSubmit()");
+  await until(() => run("document.body.innerText.includes('Continue to sign in')"), "reset success");
+  assert.ok(resetSession);
+  assert.ok(await run("localStorage.getItem('adhikaar-session-change')?.startsWith('signout:')"));
+  await run("document.querySelector('a[href=\"/auth\"]').click()");
+  await until(() => run("!!document.getElementById('email') && location.pathname === '/auth'"), "sign in after reset");
+  console.log("Signed-in password reset clears the cached account and returns to sign in.");
 } finally {
   socket?.close();
   const closed = chrome.pid && chrome.exitCode === null && !chrome.signalCode ? once(chrome, "close") : null;

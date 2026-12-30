@@ -450,7 +450,7 @@ router.post("/auth/password-reset", async (req, res): Promise<void> => {
     const tokenHash = hashAuthActionToken(token);
     const reset = await db.transaction(async (tx) => {
       const action = await lockAuthAction(tx, tokenHash, "password_reset");
-      if (!action) return false;
+      if (!action) return null;
 
       const passwordHash = await bcrypt.hash(password, 12);
       await tx.update(users).set({ passwordHash }).where(eq(users.id, action.userId));
@@ -461,13 +461,19 @@ router.post("/auth/password-reset", async (req, res): Promise<void> => {
         eq(authActionTokens.purpose, "password_reset"),
         ne(authActionTokens.id, action.id),
       ));
-      return true;
+      return action.userId;
     });
     if (!reset) {
       res.status(400).json({ invalidResetLink: true, error: "This reset link is invalid or expired. Request a new one." });
       return;
     }
-    res.json({ reset: true });
+    // A shared browser may be signed in to a different account.
+    const sessionRevoked = req.session?.userId === reset;
+    if (sessionRevoked) {
+      const secure = process.env.NODE_ENV === "production";
+      res.clearCookie("connect.sid", { path: "/", httpOnly: true, secure, sameSite: secure ? "none" : "lax" });
+    }
+    res.json({ reset: true, sessionRevoked });
   } catch (err) {
     req.log.error({ err }, "Password reset failed");
     res.status(500).json({ error: "Could not reset your password. Please try again later." });

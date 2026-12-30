@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "wouter";
+import { useAuth } from "@/contexts/AuthContext";
 import { KeyRound, Loader2, ShieldAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
 export default function ResetPasswordPage() {
+  const { clearUser, retrySession } = useAuth();
   const [token, setToken] = useState<string | null>(null);
   const tokenRead = useRef(false);
   const [password, setPassword] = useState("");
@@ -46,6 +48,11 @@ export default function ResetPasswordPage() {
         setError(data.error ?? "Could not reset your password.");
         return;
       }
+      setToken("");
+      setPassword("");
+      setConfirmation("");
+      if (data.sessionRevoked === true) clearUser();
+      else retrySession();
       setCompleted(true);
     } catch {
       setError("Could not reach the service. Please try again.");
