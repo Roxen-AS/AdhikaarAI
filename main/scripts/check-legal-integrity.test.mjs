@@ -1,3 +1,14 @@
+import { unfinishedLegalPages } from "../lib/api-zod/src/legal-acceptance.ts";
+
+test("Release review detects missing documents and unfinished copy outside the draft banner", () => {
+  const page = (name, body) => `export function ${name}() { return <LegalLayout>${body}</LegalLayout>; }`;
+  const ready = page("PrivacyPage", "Privacy notice") + page("TermsPage", "Terms") + page("SupportPage", "Contact us");
+  assert.deepEqual(unfinishedLegalPages("Draft for product review" + ready), []);
+  assert.deepEqual(unfinishedLegalPages(ready.replace("Privacy notice", "This draft explains")), ["PrivacyPage"]);
+  assert.deepEqual(unfinishedLegalPages(ready.replace("Terms</", "[City to be confirmed]</")), ["TermsPage"]);
+  assert.deepEqual(unfinishedLegalPages(ready.replace("Contact us", "Check before public launch")), ["SupportPage"]);
+  assert.deepEqual(unfinishedLegalPages(""), ["PrivacyPage", "TermsPage", "SupportPage"]);
+});
 import { nativeApiOrigin } from "../artifacts/adhikaar/src/lib/native-api-origin.ts";
 import { explicitStatuteSections } from "../artifacts/api-server/src/lib/statute-sections.ts";
 import { parsePilotInvitations } from "../artifacts/api-server/src/lib/pilot-invitations.ts";

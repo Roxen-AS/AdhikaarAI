@@ -1,9 +1,10 @@
 import { defineConfig } from "vite";
 import { unapprovedPublicContacts } from "../../lib/api-zod/src/contact-email";
-import { LEGAL_DOCUMENTS_PUBLISHED } from "../../lib/api-zod/src/legal-acceptance";
+import { LEGAL_DOCUMENTS_PUBLISHED, unfinishedLegalPages } from "../../lib/api-zod/src/legal-acceptance";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import path from "path";
+import { readFileSync } from "node:fs";
 import runtimeErrorOverlay from "@replit/vite-plugin-runtime-error-modal";
 
 const rawPort = process.env.PORT;
@@ -20,6 +21,12 @@ export default defineConfig({
   plugins: [
     {
       name: "published-legal-contacts",
+      buildStart() {
+        if (!LEGAL_DOCUMENTS_PUBLISHED) return;
+        const pages = readFileSync(path.resolve(import.meta.dirname, "src/pages/legal-pages.tsx"), "utf8");
+        const pending = unfinishedLegalPages(pages);
+        if (pending.length) throw new Error("Finish review copy before publication: " + pending.join(", "));
+      },
       apply: "build",
       configResolved(config) {
         if (!LEGAL_DOCUMENTS_PUBLISHED) return;
