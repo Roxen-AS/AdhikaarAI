@@ -67,7 +67,9 @@ jobs:
       - name: Verify bundled legal source fingerprints and draft chunking
         run: node lib/db/src/ingest-starter-corpus.mjs --dry-run
       - name: Check legal integrity and payment validation
-        run: node --test scripts/check-legal-integrity.test.mjs scripts/check-razorpay-billing.test.mjs
+        run: |
+          node --test scripts/check-legal-integrity.test.mjs scripts/check-razorpay-billing.test.mjs
+          pnpm --filter @workspace/scripts exec tsx --test ../scripts/check-auth-email.test.mjs
       - name: Smoke test production startup and migrations
         shell: bash
         env:

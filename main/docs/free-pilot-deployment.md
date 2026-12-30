@@ -49,6 +49,8 @@ In Render, open the service's **Environment** page and set the following on the 
 | `AUTH_PUBLIC_URL` | The exact HTTPS origin users open, with no path. |
 | `SUPPORT_INBOX_EMAIL` | A monitored mailbox that receives the notification to review a request in the staff queue. |
 
+If account email is unavailable, search the API startup logs for Account verification and password reset email unavailable. The warning lists setting names and reasons only. Fix the indicated values in Render, redeploy and rerun the email configuration check. A successful configuration check still requires a real delivery test with a pilot mailbox.
+
 After the deployment, set `PILOT_SMOKE_CHECK_EMAIL_CONFIGURATION=true` when running `scripts/check-pilot-deployment.mjs` against staging. This checks that verification resend and password recovery accept requests. It submits an empty payload to each endpoint, counts toward their IP rate limits, and sends no email.
 
 For delivery verification, use a disposable mailbox you control. Confirm that a verification link opens the staging site and works once, then request a password reset and confirm that it revokes an already signed-in session. Submit a synthetic support request and confirm the reporter receipt, the monitored inbox notification, and the record in the staff queue. Check inbox and spam folders. Keep signup closed until these checks and the legal publication checks pass.

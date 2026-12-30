@@ -1,4 +1,5 @@
 import app from "./app";
+import { authEmailIssues } from "./lib/auth-email";
 import { startRazorpayReconciliation } from "./lib/razorpay-reconciliation";
 import { logger } from "./lib/logger";
 import { startDatabaseMaintenance } from "./lib/database-maintenance";
@@ -24,6 +25,8 @@ app.listen(port, (err) => {
   }
 
   logger.info({ port }, "Server listening");
+  const issues = authEmailIssues();
+  if (issues.length) logger.warn({ issues }, "Account verification and password reset email unavailable");
   startDatabaseMaintenance();
   startRazorpayReconciliation();
 });
