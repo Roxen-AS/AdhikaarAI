@@ -46,8 +46,8 @@ function fixture(req, res) {
   else respond();
 }
 
-async function until(check, label) {
-  for (let i = 0; i < 120; i++) {
+async function until(check, label, attempts = 120) {
+  for (let i = 0; i < attempts; i++) {
     const value = await check();
     if (value) return value;
     await delay(100);
@@ -84,7 +84,7 @@ try {
     }
     try { return readFileSync(join(profile, "DevToolsActivePort"), "utf8").split("\n")[0]; }
     catch { return false; }
-  }, "Chrome startup").catch(error => {
+  }, "Chrome startup", 600).catch(error => {
     if (diagnostics) console.error(diagnostics);
     throw error;
   });
