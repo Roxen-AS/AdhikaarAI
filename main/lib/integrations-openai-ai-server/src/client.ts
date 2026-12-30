@@ -12,7 +12,11 @@ if (!process.env.AI_INTEGRATIONS_OPENAI_API_KEY) {
   );
 }
 
-export const openai = new OpenAI({
+export function createOpenAIClient(options: { apiKey: string; baseURL: string }) {
+  return new OpenAI(options);
+}
+
+export const openai = createOpenAIClient({
   apiKey: process.env.AI_INTEGRATIONS_OPENAI_API_KEY,
   baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL,
 });

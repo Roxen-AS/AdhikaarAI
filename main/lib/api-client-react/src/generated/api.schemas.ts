@@ -22,6 +22,14 @@ export interface OpenaiMessage {
   conversationId: number;
   role: string;
   content: string;
+  sources: Array<{
+    id: number;
+    title: string;
+    citation: string;
+    officialUrl: string;
+    section: string | null;
+    sourceAsOf: string | null;
+  }>;
   createdAt: string;
 }
 

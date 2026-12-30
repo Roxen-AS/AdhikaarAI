@@ -1,0 +1,2 @@
+ALTER TABLE "razorpay_subscriptions" DROP CONSTRAINT "razorpay_subscriptions_tier_check";--> statement-breakpoint
+ALTER TABLE "razorpay_subscriptions" ADD CONSTRAINT "razorpay_subscriptions_tier_check" CHECK ("razorpay_subscriptions"."tier" in ('pro', 'max', 'ultra'));

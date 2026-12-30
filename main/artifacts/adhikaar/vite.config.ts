@@ -1,7 +1,10 @@
 import { defineConfig } from "vite";
+import { unapprovedPublicContacts } from "../../lib/api-zod/src/contact-email";
+import { LEGAL_DOCUMENTS_PUBLISHED, unfinishedLegalPages } from "../../lib/api-zod/src/legal-acceptance";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import path from "path";
+import { readFileSync } from "node:fs";
 import runtimeErrorOverlay from "@replit/vite-plugin-runtime-error-modal";
 
 const rawPort = process.env.PORT;
@@ -16,6 +19,31 @@ const basePath = process.env.BASE_PATH ?? "/";
 export default defineConfig({
   base: basePath,
   plugins: [
+    {
+      name: "published-legal-contacts",
+      buildStart() {
+        if (!LEGAL_DOCUMENTS_PUBLISHED) return;
+        const pages = readFileSync(path.resolve(import.meta.dirname, "src/pages/legal-pages.tsx"), "utf8");
+        const pending = unfinishedLegalPages(pages);
+        if (pending.length) throw new Error("Finish review copy before publication: " + pending.join(", "));
+      },
+      apply: "build",
+      configResolved(config) {
+        if (!LEGAL_DOCUMENTS_PUBLISHED) return;
+        const missing = unapprovedPublicContacts(config.env);
+        if (missing.length) throw new Error("Public contacts missing, invalid or different from the approved version: " + missing.join(", "));
+      },
+    },
+    {
+      name: "web-release-revision",
+      apply: "build",
+      transformIndexHtml() {
+        const revision = process.env.RENDER_GIT_COMMIT?.toLowerCase();
+        if (!revision) return [];
+        if (!/^[a-f0-9]{40}$/.test(revision)) throw new Error("Invalid web release commit");
+        return [{ tag: "meta", attrs: { name: "adhikaar-commit", content: revision }, injectTo: "head" }];
+      },
+    },
     react(),
     tailwindcss(),
     runtimeErrorOverlay(),
@@ -49,6 +77,12 @@ export default defineConfig({
     port,
     host: "0.0.0.0",
     allowedHosts: true,
+    proxy: {
+      "/api": {
+        target: "http://127.0.0.1:3001",
+        changeOrigin: true,
+      },
+    },
     fs: {
       strict: true,
       deny: ["**/.*"],
