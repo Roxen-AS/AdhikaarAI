@@ -31,6 +31,7 @@ function fixture(req, res) {
     };
     return;
   }
+  if (path === "/auth/signup-status") return reply({ available: false, inviteOnly: false, accountEmailAvailable: true });
   if (path === "/auth/password-reset" && req.method === "POST") {
     resetSession = true;
     return reply({ reset: true, sessionRevoked: true });
@@ -176,6 +177,21 @@ try {
   assert.equal(await run(history(1)), false);
   assert.equal(writes, 0);
   console.log("Chat draft isolation passed across delayed history, case selection, new consultations and delayed deletion.");
+
+  for (const [page, action, submit] of [
+    ["verify-email", "resend-verification", "Send verification email"],
+    ["reset-password", "request-password-reset", "Send reset link"],
+  ]) {
+    await send("Page.navigate", { url: "http://127.0.0.1:5277/" + page + "#malformed!fragment" });
+    const target = "/auth?action=" + action;
+    await until(() => run(`!location.hash && !!document.querySelector('a[href="${target}"]')`), "invalid " + page);
+    await run(`document.querySelector('a[href="${target}"]').click()`);
+    await until(() => run(`document.querySelector('button[type=submit]:enabled')?.innerText.includes("${submit}")`), action);
+    assert.equal(await run("!!document.querySelector('input[type=password]')"), false);
+    assert.equal(await run("localStorage.getItem('adhikaar-session-change')"), null);
+    assert.equal(writes, 0);
+  }
+  console.log("Invalid links offer replacement requests to signed-in users without submitting tokens.");
 
   await send("Page.navigate", { url: "http://127.0.0.1:5277/reset-password#" + "x".repeat(43) });
   await until(() => run("!!document.getElementById('new-password') && !location.hash"), "reset form");

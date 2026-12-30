@@ -71,13 +71,16 @@ function ProtectedRoute({ component: Component }: { component: ComponentType }) 
 function AuthRoute() {
   const { user, loading, sessionUnavailable, retrySession } = useAuth();
   const [, setLocation] = useLocation();
-  const accountRequested = new URLSearchParams(useSearch()).get("next") === "account";
+  const params = new URLSearchParams(useSearch());
+  const accountRequested = params.get("next") === "account";
+  const action = params.get("action");
+  const recovering = action === "resend-verification" || action === "request-password-reset";
 
   useEffect(() => {
-    if (!loading && !sessionUnavailable && user) {
+    if (!loading && !sessionUnavailable && user && !recovering) {
       setLocation(accountRequested ? "/account" : user.isPlatformAdmin ? "/admin/verifications" : user.role === "lawyer" ? "/lawyer/dashboard" : "/", { replace: true });
     }
-  }, [accountRequested, loading, sessionUnavailable, user, setLocation]);
+  }, [accountRequested, loading, sessionUnavailable, user, setLocation, recovering]);
 
   if (loading) {
     return <div className="min-h-screen flex items-center justify-center p-4 text-center" role="status">Checking your session. The service may take a moment to start.</div>;
@@ -85,7 +88,7 @@ function AuthRoute() {
 
   if (sessionUnavailable) return <SessionUnavailable retry={retrySession} />;
 
-  return <AuthPage />;
+  return <AuthPage key={recovering ? action : null} />;
 }
 
 class PageErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {

@@ -16,7 +16,7 @@ export default function VerifyEmailPage() {
     tokenRead.current = true;
     const linkToken = window.location.hash.slice(1);
     window.history.replaceState(null, "", window.location.pathname);
-    if (!linkToken) {
+    if (!/^[A-Za-z0-9_-]{32,128}$/.test(linkToken)) {
       setResult("invalid");
       return;
     }
